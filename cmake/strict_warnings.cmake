@@ -19,13 +19,8 @@ set(STRICT_WARNING_FLAGS
     -Wundef
 )
 
-if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    list(APPEND STRICT_WARNING_FLAGS
-        -Wduplicated-cond
-        -Wduplicated-branches
-        -Wlogical-op
-    )
-endif()
+# GCC-only flags (-Wduplicated-cond, -Wduplicated-branches, -Wlogical-op) are left out: they land
+# in compile_commands.json and clang-tidy (clang-based) rejects them as unknown options.
 
 function(apply_strict_warnings)
     if (NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
