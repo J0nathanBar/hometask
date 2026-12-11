@@ -1,0 +1,97 @@
+#pragma once
+
+#include "models/packet.h"
+#include "scheduler/abstract/i_scheduler.h"
+#include "scheduler/abstract/i_tunnel_selector.h"
+#include "tunnel_manager/abstract/i_tunnel_manager.h"
+
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+// Counters collected by DispatchingScheduler. Read them through GetStats() after Stop().
+struct DispatchStats
+{
+    std::uint64_t m_enqueued = 0;      // accepted by Enqueue
+    std::uint64_t m_rejected = 0;      // refused by Enqueue (null packet, or after Stop)
+    std::uint64_t m_sent = 0;          // SendPacket returned normally
+    std::uint64_t m_send_failures = 0; // selector or SendPacket threw, or invalid tunnel id
+    std::uint64_t m_undelivered = 0;   // still queued when Stop ran without Start
+    std::vector<std::uint64_t> m_packets_per_tunnel;
+    std::vector<std::uint64_t> m_bytes_per_tunnel;
+};
+
+// Multi-producer scheduler with a single dispatcher thread.
+//
+// Producers call Enqueue concurrently; packets go into an unbounded FIFO protected by a mutex.
+// One dispatcher thread swaps the whole FIFO out under the lock, then, with the lock released,
+// asks the ITunnelSelector for a tunnel and calls ITunnelManager::SendPacket for each packet.
+// SendPacket and the selector are therefore only ever used from the dispatcher thread.
+//
+// Lifecycle: construct, Start(), Enqueue..., Stop(). Stop() drains every queued packet before
+// joining, so nothing is dropped. Stop() is idempotent and is also called by the destructor.
+// Start() and Stop() must not be called concurrently with each other.
+//
+// Preconditions:
+// - Enqueue after Stop() is a caller bug: the packet is rejected, logged at ERROR and counted
+//   in DispatchStats::m_rejected.
+// - Enqueue before Start() is fine: the packet is sent once Start() runs. If Stop() runs without
+//   Start(), queued packets are not sent (that would break the single-thread rule); they are
+//   logged at ERROR and counted in DispatchStats::m_undelivered.
+class DispatchingScheduler : public IScheduler
+{
+  public:
+    // Throws std::invalid_argument if either pointer is null or the selector has zero tunnels.
+    DispatchingScheduler(std::shared_ptr<ITunnelManager> tunnel_manager,
+                         std::unique_ptr<ITunnelSelector> selector);
+    ~DispatchingScheduler() override;
+
+    DispatchingScheduler(const DispatchingScheduler&) = delete;
+    DispatchingScheduler& operator=(const DispatchingScheduler&) = delete;
+    DispatchingScheduler(DispatchingScheduler&&) = delete;
+    DispatchingScheduler& operator=(DispatchingScheduler&&) = delete;
+
+    void Enqueue(std::shared_ptr<Packet> packet) override;
+
+    // Starts the dispatcher thread. A second call, or a call after Stop(), is ignored.
+    void Start();
+
+    // Stops accepting packets, sends everything still queued, and joins the dispatcher.
+    void Stop();
+
+    // Only valid after Stop() returned: dispatcher-side counters are not synchronized while the
+    // dispatcher runs; the join in Stop() makes them visible.
+    DispatchStats GetStats() const;
+
+  private:
+    void dispatch_loop();
+    void send_one(std::shared_ptr<Packet> packet);
+    void log_summary() const;
+
+    std::shared_ptr<ITunnelManager> m_tunnel_manager;
+    std::unique_ptr<ITunnelSelector> m_selector;
+
+    // Guarded by m_mutex.
+    mutable std::mutex m_mutex;
+    std::condition_variable m_cv;
+    std::deque<std::shared_ptr<Packet>> m_queue;
+    bool m_started = false;
+    bool m_stopping = false;
+    std::uint64_t m_enqueued = 0;
+    std::uint64_t m_rejected = 0;
+    std::uint64_t m_undelivered = 0;
+
+    // Written only by the dispatcher thread (or by Stop() after the join).
+    std::uint64_t m_sent = 0;
+    std::uint64_t m_send_failures = 0;
+    std::vector<std::uint64_t> m_packets_per_tunnel;
+    std::vector<std::uint64_t> m_bytes_per_tunnel;
+
+    // Only touched by Start() / Stop(), which are not called concurrently.
+    std::thread m_thread;
+    bool m_stopped = false;
+};

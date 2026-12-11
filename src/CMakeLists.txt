@@ -11,6 +11,7 @@ set(CORE_SRC_FILES
     ${CMAKE_SOURCE_DIR}/src/packets_generator/manager/packet_generator_manager.cpp
     ${CMAKE_SOURCE_DIR}/src/target_bitrate_helper/const_target_bitrate.cpp
     ${CMAKE_SOURCE_DIR}/src/target_bitrate_helper/random_target_bitrate.cpp
+    ${CMAKE_SOURCE_DIR}/src/scheduler/dispatching_scheduler.cpp
 )
 
 # Stricter warnings for our scheduler sources only (provided sources are untouched).
