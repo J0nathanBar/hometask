@@ -125,23 +125,23 @@ TEST(DispatchingSchedulerTest, SingleProducer_PreservesFifoOrder)
 
 TEST(DispatchingSchedulerTest, ConcurrentProducers_EveryPacketSentExactlyOnceFromOneThread)
 {
-    constexpr int producer_count = 8;
-    constexpr int packets_per_producer = 5000;
+    constexpr int PRODUCER_COUNT = 8;
+    constexpr int PACKETS_PER_PRODUCER = 5000;
 
     auto tunnels = std::make_shared<RecordingTunnelManager>();
     DispatchingScheduler scheduler(tunnels, std::make_unique<SizeModuloSelector>(4));
     scheduler.Start();
 
     std::vector<std::thread> producers;
-    std::vector<std::thread::id> producer_ids(producer_count);
-    std::vector<std::vector<std::shared_ptr<Packet>>> produced(producer_count);
-    for (int p = 0; p < producer_count; ++p)
+    std::vector<std::thread::id> producer_ids(PRODUCER_COUNT);
+    std::vector<std::vector<std::shared_ptr<Packet>>> produced(PRODUCER_COUNT);
+    for (int p = 0; p < PRODUCER_COUNT; ++p)
     {
         producers.emplace_back(
             [&, p]
             {
                 producer_ids[p] = std::this_thread::get_id();
-                for (int i = 0; i < packets_per_producer; ++i)
+                for (int i = 0; i < PACKETS_PER_PRODUCER; ++i)
                 {
                     // Packet ids repeat across producers on purpose, like the real generators.
                     auto packet = make_packet(static_cast<std::uint64_t>(i), 100);
@@ -157,7 +157,7 @@ TEST(DispatchingSchedulerTest, ConcurrentProducers_EveryPacketSentExactlyOnceFro
     scheduler.Stop();
 
     const auto records = tunnels->Records();
-    ASSERT_EQ(records.size(), static_cast<std::size_t>(producer_count * packets_per_producer));
+    ASSERT_EQ(records.size(), static_cast<std::size_t>(PRODUCER_COUNT * PACKETS_PER_PRODUCER));
 
     std::set<const Packet*> sent;
     const std::thread::id dispatcher_id = records.front().m_thread_id;

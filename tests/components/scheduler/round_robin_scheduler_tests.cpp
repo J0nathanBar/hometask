@@ -41,22 +41,22 @@ TEST(RoundRobinSchedulerTest, SingleProducer_TunnelsCycleInEnqueueOrder)
 
 TEST(RoundRobinSchedulerTest, ConcurrentProducers_BalancedAndExactlyOnce)
 {
-    constexpr int producer_count = 8;
-    constexpr int packets_per_producer = 2500;
-    constexpr std::size_t total = producer_count * packets_per_producer;
+    constexpr int PRODUCER_COUNT = 8;
+    constexpr int PACKETS_PER_PRODUCER = 2500;
+    constexpr std::size_t TOTAL_PACKETS = PRODUCER_COUNT * PACKETS_PER_PRODUCER;
 
     auto tunnels = std::make_shared<RecordingTunnelManager>();
     RoundRobinScheduler scheduler(tunnels);
     scheduler.Start();
 
-    std::vector<std::vector<std::shared_ptr<Packet>>> produced(producer_count);
+    std::vector<std::vector<std::shared_ptr<Packet>>> produced(PRODUCER_COUNT);
     std::vector<std::thread> producers;
-    for (int p = 0; p < producer_count; ++p)
+    for (int p = 0; p < PRODUCER_COUNT; ++p)
     {
         producers.emplace_back(
             [&, p]
             {
-                for (int i = 0; i < packets_per_producer; ++i)
+                for (int i = 0; i < PACKETS_PER_PRODUCER; ++i)
                 {
                     auto packet = std::make_shared<Packet>(static_cast<std::uint64_t>(i), 500);
                     produced[p].push_back(packet);
@@ -71,7 +71,7 @@ TEST(RoundRobinSchedulerTest, ConcurrentProducers_BalancedAndExactlyOnce)
     scheduler.Stop();
 
     const auto records = tunnels->Records();
-    ASSERT_EQ(records.size(), total);
+    ASSERT_EQ(records.size(), TOTAL_PACKETS);
 
     // Round robin holds over the global dispatch order, whatever the interleaving of producers.
     std::set<const Packet*> sent;
@@ -90,7 +90,7 @@ TEST(RoundRobinSchedulerTest, ConcurrentProducers_BalancedAndExactlyOnce)
     }
 
     const DispatchStats stats = scheduler.GetStats();
-    EXPECT_EQ(stats.m_packets_per_tunnel, (std::vector<std::uint64_t>(4, total / 4)));
+    EXPECT_EQ(stats.m_packets_per_tunnel, (std::vector<std::uint64_t>(4, TOTAL_PACKETS / 4)));
 }
 
 TEST(RoundRobinSchedulerTest, CustomTunnelCount)

@@ -30,8 +30,8 @@ class RoundRobinSelector : public ITunnelSelector
 class RoundRobinScheduler : public DispatchingScheduler
 {
   public:
-    static constexpr std::size_t default_tunnel_count = 4;
+    static constexpr std::size_t DEFAULT_TUNNEL_COUNT = 4;
 
     explicit RoundRobinScheduler(std::shared_ptr<ITunnelManager> tunnel_manager,
-                                 std::size_t tunnel_count = default_tunnel_count);
+                                 std::size_t tunnel_count = DEFAULT_TUNNEL_COUNT);
 };
