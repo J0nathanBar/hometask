@@ -1,0 +1,19 @@
+Checks: '-*,readability-identifier-naming'
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*'
+AnalyzeTemporaryDtors: false
+FormatStyle: none
+CheckOptions:
+  - { key: readability-identifier-naming.VariableCase,            value: snake_case }
+  - { key: readability-identifier-naming.MemberCase,              value: snake_case }
+  - { key: readability-identifier-naming.PrivateMemberCase,       value: snake_case }
+  - { key: readability-identifier-naming.ProtectedMemberCase,     value: snake_case }
+  - { key: readability-identifier-naming.PublicMemberCase,        value: snake_case }
+  - { key: readability-identifier-naming.MemberPrefix,            value: m_ }
+  - { key: readability-identifier-naming.PrivateMemberPrefix,     value: m_ }
+  - { key: readability-identifier-naming.ProtectedMemberPrefix,   value: m_ }
+  - { key: readability-identifier-naming.PublicMemberPrefix,      value: m_ }
+  - { key: readability-identifier-naming.FunctionCase,            value: snake_case }
+  - { key: readability-identifier-naming.PrivateMethodCase,       value: snake_case }
+  - { key: readability-identifier-naming.ProtectedMethodCase,     value: snake_case }
+  - { key: readability-identifier-naming.PublicMethodCase,        value: PascalCase } 

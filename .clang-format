@@ -1,0 +1,20 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+AllowShortFunctionsOnASingleLine: Empty
+BreakBeforeBraces: Allman
+NamespaceIndentation: All
+PointerAlignment: Left
+SpaceBeforeParens: ControlStatements
+Cpp11BracedListStyle: true
+ReflowComments: true
+SortIncludes: true
+IncludeBlocks: Regroup
+
+# Naming conventions
+# Note: clang-format doesn't directly control naming conventions,
+# but we can use this as a reference for manual enforcement
+# Private functions should use snake_case
+# Public functions should use PascalCase (as per LLVM style) 

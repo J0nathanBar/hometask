@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+
+echo "Running pre-commit checks..."
+
+# Run linting
+echo "Running linting checks..."
+"$repo_root/scripts/lint_linux.sh"
+
+# Build the project
+echo "Building project..."
+"$repo_root/scripts/build_and_test_linux.sh"
+
+# Always run tests if they exist
+if [[ -f "$repo_root/build/tests/unit-tests" ]]; then
+    echo "Running unit tests..."
+    cd "$repo_root/build/tests"
+    if ! ./unit-tests --gtest_output=xml:test_results.xml; then
+        echo "❌ Tests failed! Commit blocked."
+        echo "Please fix the failing tests before committing."
+        exit 1
+    fi
+    echo "✅ All tests passed!"
+else
+    echo "⚠️  No unit tests found. Consider adding tests to ensure code quality."
+fi
+
+echo "✅ Pre-commit checks passed!"
