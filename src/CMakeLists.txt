@@ -13,6 +13,11 @@ set(CORE_SRC_FILES
     ${CMAKE_SOURCE_DIR}/src/target_bitrate_helper/random_target_bitrate.cpp
 )
 
+# Stricter warnings for our scheduler sources only (provided sources are untouched).
+include(${CMAKE_SOURCE_DIR}/cmake/strict_warnings.cmake)
+file(GLOB STRICT_SRC_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/scheduler/*.cpp)
+apply_strict_warnings(${STRICT_SRC_FILES})
+
 # Create unified core library (all source files)
 add_library(core-lib STATIC ${CORE_SRC_FILES})
 # Enable trace logs at compile time
