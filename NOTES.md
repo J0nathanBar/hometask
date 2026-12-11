@@ -122,5 +122,36 @@ Step 1 decision list with options: `plans/step1_round_robin.md`.
 - Every enqueued packet sent exactly once (no loss, no duplication) under concurrent producers.
 - `SendPacket` always invoked from the same thread id.
 - Run tests under ThreadSanitizer:
-  `cmake -S . -B build-tsan -DCMAKE_CXX_FLAGS=-fsanitize=thread && cmake --build build-tsan -j && ./build-tsan/tests/unit-tests`
+  `cmake -S . -B build-tsan -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1" && cmake --build build-tsan -j && setarch $(uname -m) -R ./build-tsan/tests/unit-tests`
+  (`setarch -R` disables ASLR; without it TSan aborts with "unexpected memory mapping" on this
+  WSL2 6.18 kernel.)
 - In SOLUTION.md label every number as measured or estimated.
+
+## Step 1 results (2026-12-11)
+
+Commits on `step1-round-robin`: dispatcher `f2b781b`, RR `8628c99`, main wiring `a0d419e`.
+
+- Unit tests (measured): 11 `DispatchingSchedulerTest` + 7 `RoundRobin*` tests, 50 in total,
+  all passing. They cover FIFO order, exact RR sequence, exactly-once delivery by pointer under 8
+  concurrent producers, SendPacket on one non-producer thread, lifecycle edge cases, and send
+  failures.
+- TSan (measured): scheduler tests ×20 repeats, plus a full 20 s `interview-scheduler` run.
+  0 reports.
+- `./build/src/interview-scheduler` with `configs/default.yaml`, 20 s (measured, one run):
+  - enqueued=53698, sent=53698, send_failures=0, rejected=0, undelivered=0.
+  - Per tunnel: 13425 / 13425 / 13424 / 13424 packets, about 7.55 MB each.
+  - Input is about 2685 pkt/s and about 12 Mbps, well above the spec's 1500 pkt/s (consistent
+    with B2).
+  - CPU for the whole process: 0.45 s user + 1.09 s sys over 20 s wall, about 7% of one core.
+    That includes the generators and debug logging; the scheduler alone was not isolated.
+
+## Pending / new issues
+
+- `tests/CMakeLists.txt` is still deny-listed, so the strict-warnings hook for
+  `tests/components/scheduler/*.cpp` is not wired yet. Those files were checked once by hand
+  with the strict flags and came out clean.
+- The provided `.clang-tidy` has `AnalyzeTemporaryDtors`, which clang-tidy 18 rejects. It prints
+  an error on every lint but doesn't fail it. Reported, not changed.
+- CLAUDE.md gives the binary as `./build/interview-scheduler`; the real path is
+  `./build/src/interview-scheduler`.
+- `build-tsan/` is not in `.gitignore`.
