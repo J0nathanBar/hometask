@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git commit*--no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(git push*)",
+      "Bash(git reset --hard*)",
+      "Bash(git -c core.hooksPath*)",
+      "Bash(git config core.hooksPath*)",
+
+      "Edit(/CMakeLists.txt)",
+      "Edit(.clang-format)",
+      "Edit(.clang-tidy)",
+      "Edit(.githooks/**)",
+      "Edit(scripts/**)",
+      "Edit(docs/**)",
+      "Edit(configs/**)",
+
+      "Edit(include/common/**)",
+      "Edit(src/common/**)",
+      "Edit(include/models/**)",
+      "Edit(src/models/**)",
+      "Edit(include/packets_generator/**)",
+      "Edit(src/packets_generator/**)",
+      "Edit(include/target_bitrate_helper/**)",
+      "Edit(src/target_bitrate_helper/**)",
+      "Edit(include/tunnel_manager/**)",
+      "Edit(src/tunnel_manager/**)",
+      "Edit(include/scheduler/abstract/i_scheduler.h)",
+
+      "Edit(tests/main_tests.cpp)",
+      "Edit(tests/configs/**)",
+      "Edit(tests/components/common/**)",
+      "Edit(tests/components/packets_generator/**)",
+      "Edit(tests/mocks/mock_packet_generation_logic.h)",
+      "Edit(tests/mocks/mock_packet_generator.h)",
+      "Edit(tests/mocks/mock_scheduler.h)"
+    ]
+  }
+}
