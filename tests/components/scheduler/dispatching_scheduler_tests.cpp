@@ -4,10 +4,13 @@
 #include "scheduler/abstract/i_tunnel_selector.h"
 #include "scheduler/dispatching_scheduler.h"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -58,6 +61,67 @@ namespace
       private:
         std::uint64_t m_tunnel_id;
         std::size_t m_tunnel_count;
+    };
+
+    // Sends everything to tunnel 0 and records each Refresh() call (thread id), optionally
+    // throwing from it. Refresh runs on the dispatcher thread while the test reads, so the
+    // record is guarded by a mutex. The timeout in WaitForRefreshes only turns a hang into a
+    // failure; tests never assert on timing.
+    class RefreshRecordingSelector : public ITunnelSelector
+    {
+      public:
+        RefreshRecordingSelector(std::chrono::steady_clock::duration period, bool throw_on_refresh)
+            : m_period(period), m_throw_on_refresh(throw_on_refresh)
+        {
+        }
+
+        std::uint64_t SelectTunnel(const Packet& /*packet*/) override
+        {
+            return 0;
+        }
+
+        std::size_t TunnelCount() const override
+        {
+            return 1;
+        }
+
+        std::chrono::steady_clock::duration RefreshPeriod() const override
+        {
+            return m_period;
+        }
+
+        void Refresh() override
+        {
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_refresh_threads.push_back(std::this_thread::get_id());
+            }
+            m_cv.notify_all();
+            if (m_throw_on_refresh)
+            {
+                throw std::runtime_error("refresh failed");
+            }
+        }
+
+        bool WaitForRefreshes(std::size_t count)
+        {
+            std::unique_lock<std::mutex> lock(m_mutex);
+            return m_cv.wait_for(lock, std::chrono::seconds(5),
+                                 [&] { return m_refresh_threads.size() >= count; });
+        }
+
+        std::vector<std::thread::id> RefreshThreads() const
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_refresh_threads;
+        }
+
+      private:
+        std::chrono::steady_clock::duration m_period;
+        bool m_throw_on_refresh;
+        mutable std::mutex m_mutex;
+        std::condition_variable m_cv;
+        std::vector<std::thread::id> m_refresh_threads;
     };
 
     std::shared_ptr<Packet> make_packet(std::uint64_t id, std::size_t size)
@@ -440,4 +504,68 @@ TEST(DispatchingSchedulerTest, PacketsSentWhileRunning_NotOnlyAtShutdown)
 
     scheduler.Stop();
     EXPECT_EQ(scheduler.GetStats().m_sent, 1U);
+}
+
+TEST(DispatchingSchedulerTest, PeriodicSelector_RefreshedOnDispatcherThread_EvenWithoutTraffic)
+{
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    auto selector = std::make_unique<RefreshRecordingSelector>(std::chrono::milliseconds(1), false);
+    RefreshRecordingSelector* selector_view = selector.get(); // owned by the scheduler
+    DispatchingScheduler scheduler(tunnels, std::move(selector));
+
+    scheduler.Start();
+    ASSERT_TRUE(selector_view->WaitForRefreshes(3)); // no packet enqueued yet
+    scheduler.Enqueue(make_packet(1, 100));
+    scheduler.Stop();
+
+    const auto records = tunnels->Records();
+    ASSERT_EQ(records.size(), 1U);
+    const std::thread::id dispatcher = records[0].m_thread_id;
+    EXPECT_NE(dispatcher, std::this_thread::get_id());
+    for (const std::thread::id& refresh_thread : selector_view->RefreshThreads())
+    {
+        EXPECT_EQ(refresh_thread, dispatcher);
+    }
+    EXPECT_EQ(scheduler.GetStats().m_refresh_failures, 0U);
+}
+
+TEST(DispatchingSchedulerTest, ZeroRefreshPeriod_NeverRefreshed)
+{
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    auto selector = std::make_unique<RefreshRecordingSelector>(
+        std::chrono::steady_clock::duration::zero(), false);
+    RefreshRecordingSelector* selector_view = selector.get();
+    DispatchingScheduler scheduler(tunnels, std::move(selector));
+
+    scheduler.Start();
+    for (std::uint64_t i = 0; i < 100; ++i)
+    {
+        scheduler.Enqueue(make_packet(i, 100));
+    }
+    scheduler.Stop();
+
+    EXPECT_EQ(tunnels->Records().size(), 100U);
+    EXPECT_TRUE(selector_view->RefreshThreads().empty());
+}
+
+TEST(DispatchingSchedulerTest, RefreshThrows_CountedAndDispatchContinues)
+{
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    auto selector = std::make_unique<RefreshRecordingSelector>(std::chrono::milliseconds(1), true);
+    RefreshRecordingSelector* selector_view = selector.get();
+    DispatchingScheduler scheduler(tunnels, std::move(selector));
+
+    scheduler.Start();
+    ASSERT_TRUE(selector_view->WaitForRefreshes(2));
+    for (std::uint64_t i = 0; i < 10; ++i)
+    {
+        scheduler.Enqueue(make_packet(i, 100));
+    }
+    scheduler.Stop();
+
+    const DispatchStats stats = scheduler.GetStats();
+    EXPECT_EQ(stats.m_sent, 10U);
+    EXPECT_EQ(stats.m_send_failures, 0U);
+    EXPECT_EQ(stats.m_refresh_failures, selector_view->RefreshThreads().size());
+    EXPECT_GE(stats.m_refresh_failures, 2U);
 }

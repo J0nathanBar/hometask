@@ -16,11 +16,12 @@
 // Counters collected by DispatchingScheduler. Read them through GetStats() after Stop().
 struct DispatchStats
 {
-    std::uint64_t m_enqueued = 0;      // accepted by Enqueue
-    std::uint64_t m_rejected = 0;      // refused by Enqueue (null packet, or after Stop)
-    std::uint64_t m_sent = 0;          // SendPacket returned normally
-    std::uint64_t m_send_failures = 0; // selector or SendPacket threw, or invalid tunnel id
-    std::uint64_t m_undelivered = 0;   // still queued when Stop ran without Start
+    std::uint64_t m_enqueued = 0;         // accepted by Enqueue
+    std::uint64_t m_rejected = 0;         // refused by Enqueue (null packet, or after Stop)
+    std::uint64_t m_sent = 0;             // SendPacket returned normally
+    std::uint64_t m_send_failures = 0;    // selector or SendPacket threw, or invalid tunnel id
+    std::uint64_t m_undelivered = 0;      // still queued when Stop ran without Start
+    std::uint64_t m_refresh_failures = 0; // ITunnelSelector::Refresh threw; old state kept
     std::vector<std::uint64_t> m_packets_per_tunnel;
     std::vector<std::uint64_t> m_bytes_per_tunnel;
 };
@@ -31,6 +32,12 @@ struct DispatchStats
 // One dispatcher thread swaps the whole FIFO out under the lock, then, with the lock released,
 // asks the ITunnelSelector for a tunnel and calls ITunnelManager::SendPacket for each packet.
 // SendPacket and the selector are therefore only ever used from the dispatcher thread.
+//
+// Periodic refresh: if the selector's RefreshPeriod() is non-zero, the dispatcher sleeps with
+// wait_until(next refresh) instead of an untimed wait, and calls ITunnelSelector::Refresh() on its
+// own thread once the deadline has passed: before sending the batch it just took, also when the
+// queue is idle. Missed deadlines are skipped, not replayed. A throwing Refresh() is logged and
+// counted in DispatchStats::m_refresh_failures; dispatching continues.
 //
 // Lifecycle: construct, Start(), Enqueue..., Stop(). Stop() drains every queued packet before
 // joining, so nothing is dropped. Stop() is idempotent and is also called by the destructor.
@@ -75,6 +82,7 @@ class DispatchingScheduler : public IScheduler
 
   private:
     void dispatch_loop();
+    void try_refresh();
     void send_one(std::shared_ptr<Packet> packet);
     void log_summary() const;
 
@@ -94,6 +102,7 @@ class DispatchingScheduler : public IScheduler
     // Written only by the dispatcher thread (or by Stop() after the join).
     std::uint64_t m_sent = 0;
     std::uint64_t m_send_failures = 0;
+    std::uint64_t m_refresh_failures = 0;
     std::vector<std::uint64_t> m_packets_per_tunnel;
     std::vector<std::uint64_t> m_bytes_per_tunnel;
 

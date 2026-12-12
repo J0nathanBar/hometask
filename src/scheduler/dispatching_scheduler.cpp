@@ -2,6 +2,7 @@
 
 #include "common/logger.h"
 
+#include <chrono>
 #include <exception>
 #include <stdexcept>
 #include <utility>
@@ -110,6 +111,7 @@ DispatchStats DispatchingScheduler::GetStats() const
     }
     stats.m_sent = m_sent;
     stats.m_send_failures = m_send_failures;
+    stats.m_refresh_failures = m_refresh_failures;
     stats.m_packets_per_tunnel = m_packets_per_tunnel;
     stats.m_bytes_per_tunnel = m_bytes_per_tunnel;
     return stats;
@@ -117,17 +119,45 @@ DispatchStats DispatchingScheduler::GetStats() const
 
 void DispatchingScheduler::dispatch_loop()
 {
+    using Clock = std::chrono::steady_clock;
+    const Clock::duration period = m_selector->RefreshPeriod();
+    const bool periodic = period > Clock::duration::zero();
+    Clock::time_point next_refresh = Clock::now() + period;
+
     std::deque<std::shared_ptr<Packet>> batch;
     while (true)
     {
         {
             std::unique_lock<std::mutex> lock(m_mutex);
-            m_cv.wait(lock, [this] { return m_stopping || !m_queue.empty(); });
-            if (m_queue.empty())
+            const auto ready = [this] { return m_stopping || !m_queue.empty(); };
+            if (periodic)
+            {
+                m_cv.wait_until(lock, next_refresh, ready); // may time out with nothing queued
+            }
+            else
+            {
+                m_cv.wait(lock, ready);
+            }
+            if (m_stopping && m_queue.empty())
             {
                 return; // stopping and fully drained
             }
             batch.swap(m_queue);
+        }
+
+        if (periodic)
+        {
+            const Clock::time_point now = Clock::now();
+            if (now >= next_refresh)
+            {
+                try_refresh();
+                // Keep a fixed cadence; if we fell a whole period behind, skip the missed ticks.
+                next_refresh += period;
+                if (next_refresh <= now)
+                {
+                    next_refresh = now + period;
+                }
+            }
         }
 
         for (auto& packet : batch)
@@ -135,6 +165,24 @@ void DispatchingScheduler::dispatch_loop()
             send_one(std::move(packet));
         }
         batch.clear();
+    }
+}
+
+void DispatchingScheduler::try_refresh()
+{
+    try
+    {
+        m_selector->Refresh();
+    }
+    catch (const std::exception& e)
+    {
+        ++m_refresh_failures;
+        LOG_ERROR("DispatchingScheduler: selector refresh failed: {}", e.what());
+    }
+    catch (...)
+    {
+        ++m_refresh_failures;
+        LOG_ERROR("DispatchingScheduler: selector refresh failed with unknown exception");
     }
 }
 
@@ -171,9 +219,9 @@ void DispatchingScheduler::log_summary() const
 {
     const DispatchStats stats = GetStats();
     LOG_INFO("DispatchingScheduler: enqueued={} sent={} send_failures={} rejected={} "
-             "undelivered={}",
+             "undelivered={} refresh_failures={}",
              stats.m_enqueued, stats.m_sent, stats.m_send_failures, stats.m_rejected,
-             stats.m_undelivered);
+             stats.m_undelivered, stats.m_refresh_failures);
     for (std::size_t i = 0; i < stats.m_packets_per_tunnel.size(); ++i)
     {
         LOG_INFO("DispatchingScheduler: tunnel {} packets={} bytes={}", i,
