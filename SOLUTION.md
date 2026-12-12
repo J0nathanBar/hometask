@@ -168,11 +168,23 @@ Costs of the chosen rule:
 failures. The byte error per tunnel was −248 / +68 / +147 / +33 B, against bounds of
 742 / 1386 / 1622 / 450 B.
 
-**Caveat: bug B1 in the provided helper.** `RandomTargetBitrate` re-seeds `mt19937(42)` on every
-call, so it returns the same vector every time. In the binary, each refresh finds the targets
-unchanged, and Step 3 behaves like Step 2 with the targets 4371 / 8169 / 9557 / 2651 kbps. We
-left the provided code as it is. Adaptation is shown by the unit tests, which use scripted
-helpers whose targets change.
+The run above is from before the B1 fix below, with fixed targets of 4371 / 8169 / 9557 / 2651 kbps.
+
+**Bug B1 in the provided helper, fixed.** `RandomTargetBitrate` used to re-seed `mt19937(42)` on
+every call, so it returned the same vector every time and the binary never saw a target change.
+With the project owner's explicit OK, we changed it:
+- it keeps a `std::mt19937_64` seeded once, from `std::random_device` by default;
+- an explicit-seed constructor replays a run, and main logs the seed;
+- `RandomTargetBitrateTest` checks that consecutive calls differ, that a seed replays its
+  sequence, and that values stay in range.
+
+**End to end with changing targets (measured, one 10 s run).** A scratch harness ran main's
+pipeline with the real generators and the fixed helper. It recorded every target change and every
+send in order, both on the dispatcher thread:
+- 621 refreshes, every one a change; 34666 of 34666 packets sent.
+- Each tunnel's bytes against the time-weighted ideal (the sum of size·w_i/W under the targets
+  in effect for each packet): +234 / +76 / +57 / −366 B out of about 4.8 MB each, at most
+  0.008%.
 
 **Not tested:**
 - the 25 ms cadence under load;

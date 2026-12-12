@@ -41,7 +41,7 @@ PacketGeneratorManager ─► N × PacketGenerator (one thread each) ─► ISch
 - `PacketGeneratorManager::Initialize` reads the `packet_generator` list from config and builds one `PacketGenerator` per entry via `GeneratorFactory` (only type `"random"` → `RandomPacketGenerationLogic`, normal-distributed rate/size). Each generator runs its own thread calling `scheduler->Enqueue(shared_ptr<Packet>)` then sleeping `GetNextPacketDelay()`.
 - Packet IDs are per-generator counters (`m_next_id` starting at 0), so `Packet::m_id` is **not** globally unique across generators.
 - `TunnelManager::SendPacket` is just a trace-log sink.
-- `ITargetBitrateHelper::GetTargetBitrateKbps()` returns `std::vector<uint64_t>` (the docs say `vector<int>`; the code is authoritative). `RandomTargetBitrate` uses a fixed seed (`mt19937(42)`) recreated on every call, so it currently returns the same vector every time.
+- `ITargetBitrateHelper::GetTargetBitrateKbps()` returns `std::vector<uint64_t>` (the docs say `vector<int>`; the code is authoritative). `RandomTargetBitrate` keeps an `mt19937_64` seeded once (from `std::random_device`, or an explicit seed for replay); it used to re-seed with 42 on every call (bug B1, fixed with the user's OK).
 - Config is accessed through `IConfig` (`YamlConfig`) with variadic path getters, e.g. `config->GetDouble("packet_generator", "0", "var", "rate_mean")`; getters throw on missing keys.
 - Logging: `LOG_TRACE/DEBUG/INFO/WARN/ERROR` macros from `common/logger.h` (spdlog). Trace is compiled in; runtime level comes from `logging.level` in config.
 

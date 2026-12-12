@@ -128,11 +128,19 @@ Step 3 decisions, 2026-12-12. Plan: `plans/step3_dynamic_target_bitrate.md`.
   skip `SetTargets`, so constant targets behave exactly like Step 2.
 - Overflow: `w_i·S` needs S < 2^64 / max target, the same order as D12.
 
-### D15: bug B1, report only
-- `RandomTargetBitrate` is not changed. Unit tests use the mock helper with changing targets;
-  main uses the provided helper, so the binary sees fixed (random) targets. Documented in
-  SOLUTION.md. Rejected: fixing the helper (provided code) and writing our own random helper
-  (main would not use `random_target_bitrate.cpp`).
+### D15: bug B1, fixed with the user's explicit OK (revised 2026-12-13)
+- First choice: report only, test adaptation with scripted helpers. Rejected then: fixing the
+  helper (provided code) and writing our own helper (main would not use
+  `random_target_bitrate.cpp`).
+- Revised: the user asked to fix it and lifted the `target_bitrate_helper` deny rules.
+  `RandomTargetBitrate` now keeps a `mutable std::mt19937_64` seeded once. The default
+  constructor seeds from `std::random_device` (not a timestamp: two instances created close
+  together would collide); an explicit-seed constructor replays a run; main logs `Seed()`.
+  Re-seeding with "now" on every call was rejected (wasteful, and two calls in the same clock
+  tick would repeat).
+- Thread safety: the call advances state, so calls must not overlap. Ours are ordered: the
+  constructor's thread, then only the dispatcher (the thread start orders them). Documented in
+  the header.
 
 ### D16: git workflow, stacked branches
 - Each step branches from the previous step's branch; the whole stack is merged into master at
@@ -162,7 +170,7 @@ Template:
 
 1–3. Resolved in Step 1 (D-send, D2).
 4. Resolved by D10 (Step 2) and D14 (Step 3).
-5. Resolved by D15: report only.
+5. Resolved by D15: fixed with the user's OK (2026-12-13).
 6. **What's in the submission ZIP** (CLAUDE.md, NOTES.md, .claude/?).
 7. Resolved by D16: stacked branches, merged into master at the end.
 8. Resolved by D10: aim for ratios.
@@ -176,6 +184,8 @@ Step 1 decision list with options: `plans/step1_round_robin.md`.
   new mocks under `tests/mocks/`, `SOLUTION.md`, `README.md`, `NOTES.md`.
 - Protected (deny rules in `.claude/settings.json`): all other provided code, existing tests
   and mocks, configs, scripts, hooks, docs, root CMakeLists. Changing them needs explicit OK.
+- `include/target_bitrate_helper/` and `src/target_bitrate_helper/`: the user lifted the deny
+  rules on 2026-12-13 to fix B1. Only `RandomTargetBitrate` was changed.
 - `include/scheduler/abstract/i_scheduler.h` stays unchanged (the user's decision). New files
   in `include/scheduler/abstract/` are allowed.
 - `tests/CMakeLists.txt`: only the strict-warnings hook is allowed.
@@ -193,8 +203,9 @@ Step 1 decision list with options: `plans/step1_round_robin.md`.
 
 ## Known issues in provided code (reported, not fixed)
 
-- **B1** `RandomTargetBitrate::GetTargetBitrateKbps` recreates `mt19937(42)` per call → returns
-  the same vector every time. Step 3's 25 ms re-query never sees a change.
+- **B1 (fixed 2026-12-13, user's OK, D15)** `RandomTargetBitrate::GetTargetBitrateKbps`
+  recreated `mt19937(42)` per call → returned the same vector every time, so Step 3's 25 ms
+  re-query never saw a change. Now seeded once; `RandomTargetBitrateTest` covers it.
 - **B2** `RandomPacketGenerationLogic::GetNextPacketDelay` truncates to whole ms. At rate 1200,
   1000/1200 = 0.83 → 0 ms, so generator 0 mostly spins with `sleep_for(0)`. Real input rate is
   likely far above the spec's 1500 pkt/s. Not yet measured.
@@ -336,11 +347,28 @@ Commits on `step3-dynamic-target-bitrate`, oldest first:
     the generators' slow shutdown (B7).
 - Idle (QA measured): about 40 wake-ups/s, 0.2% of one core with no producers.
 
+After the B1 fix (`42f8c89`, 2026-12-13), measured, one run each:
+- Unit tests: 93, all passing (3 new `RandomTargetBitrateTest`).
+- End-to-end harness (scratch program, not in the repo):
+  - It runs main's pipeline (real generators, real `RandomTargetBitrate`) with wrappers that
+    record each target change and send in order, all on the dispatcher thread.
+  - 10 s: 621 helper calls and 621 changes; 34666 enqueued, 34666 sent; refresh_failures=0.
+  - Bytes per tunnel against the time-weighted ideal: +234 / +76 / +57 / -366 B out of about
+    4.8 MB each, at most 0.008%.
+- `./build/src/interview-scheduler`, 20 s, debug logging:
+  - 33655 enqueued, 33655 sent, refresh_failures=0.
+  - Bytes per tunnel about equal (4.55 / 4.45 / 4.48 / 4.44 MB), as expected: targets redrawn
+    uniformly every 25 ms average out over a run.
+  - CPU: 0.38 s user + 0.89 s sys over 24.7 s wall.
+- TSan binary run: 87018 sent, 0 reports.
+
 ## Step 3 caveats (for SOLUTION.md)
 
-- **B1 hides adaptation in the binary.** `RandomTargetBitrate` returns the same vector every
-  call, so `Refresh()` always takes the "unchanged" path. Adaptation is shown only by the unit
-  tests with scripted helpers.
+- **B1 is fixed (D15 revised).** Before the fix, the binary never saw a target change. The
+  results above under "Targets are fixed" are from before the fix.
+- **The binary's own summary can't show adaptation.** Its per-tunnel totals average over
+  hundreds of target changes. The end-to-end check against the time-weighted ideal lives in a
+  scratch harness, not in the repo.
 - **Refresh runs at batch boundaries.** If a batch is long (backlog or slow sends), the refresh
   waits until the batch is sent, and the whole batch uses the older targets. Missed ticks are
   skipped.
