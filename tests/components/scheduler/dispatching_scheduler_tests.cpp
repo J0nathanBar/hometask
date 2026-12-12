@@ -291,3 +291,153 @@ TEST(DispatchingSchedulerTest, SelectorReturnsInvalidTunnel_CountedAsFailure)
 
     EXPECT_EQ(scheduler.GetStats().m_send_failures, 1U);
 }
+
+TEST(DispatchingSchedulerTest, Stop_WithPacketsStillQueued_SendsAllBeforeReturning)
+{
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    DispatchingScheduler scheduler(tunnels, std::make_unique<SizeModuloSelector>(4));
+    tunnels->BlockSends();
+    scheduler.Start();
+
+    std::vector<std::shared_ptr<Packet>> expected;
+    expected.push_back(make_packet(0, 100));
+    scheduler.Enqueue(expected.back());
+    ASSERT_TRUE(tunnels->WaitForSendStarted()); // dispatcher is now held inside SendPacket(P0)
+    for (std::uint64_t i = 1; i < 10; ++i)
+    {
+        expected.push_back(make_packet(i, 100));
+        scheduler.Enqueue(expected.back()); // guaranteed to stay queued: dispatcher is held
+    }
+
+    std::thread stopper([&scheduler] { scheduler.Stop(); });
+
+    // Wait, without sleeping, until Stop() has set its flag. While the dispatcher is held, an
+    // accepted packet stays alive in the queue; a rejected one is destroyed inside Enqueue. So
+    // the first probe that is already expired when Enqueue returns proves Stop() is under way,
+    // while the 9 packets above are still queued. Accepted probes must be delivered too.
+    bool stop_observed = false;
+    for (std::uint64_t i = 0; i < 10'000'000 && !stop_observed; ++i)
+    {
+        auto probe = make_packet(1000 + i, 100);
+        std::weak_ptr<Packet> watcher = probe;
+        scheduler.Enqueue(probe);
+        probe.reset();
+        if (auto alive = watcher.lock())
+        {
+            expected.push_back(alive);
+            std::this_thread::yield();
+        }
+        else
+        {
+            stop_observed = true;
+        }
+    }
+    ASSERT_TRUE(stop_observed);
+
+    tunnels->ReleaseSends();
+    stopper.join();
+
+    const auto records = tunnels->Records();
+    ASSERT_EQ(records.size(), expected.size());
+    for (std::size_t i = 0; i < expected.size(); ++i)
+    {
+        EXPECT_EQ(records[i].m_packet, expected[i]) << "at index " << i;
+    }
+    const DispatchStats stats = scheduler.GetStats();
+    EXPECT_EQ(stats.m_sent, expected.size());
+    EXPECT_EQ(stats.m_rejected, 1U);
+    EXPECT_EQ(stats.m_undelivered, 0U);
+}
+
+TEST(DispatchingSchedulerTest, Enqueue_WhileSendBlocked_DoesNotBlockProducers)
+{
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    DispatchingScheduler scheduler(tunnels, std::make_unique<SizeModuloSelector>(4));
+    tunnels->BlockSends();
+    scheduler.Start();
+
+    scheduler.Enqueue(make_packet(0, 100));
+    ASSERT_TRUE(tunnels->WaitForSendStarted());
+
+    // The dispatcher is stuck in a slow send. If Enqueue waited on it, this loop would hang.
+    for (std::uint64_t i = 1; i <= 100; ++i)
+    {
+        scheduler.Enqueue(make_packet(i, 100));
+    }
+    EXPECT_TRUE(tunnels->Records().empty());
+
+    tunnels->ReleaseSends();
+    scheduler.Stop();
+    EXPECT_EQ(tunnels->Records().size(), 101U);
+    EXPECT_EQ(scheduler.GetStats().m_sent, 101U);
+}
+
+TEST(DispatchingSchedulerTest, Stop_ConcurrentWithProducers_NoLossNoDuplicates)
+{
+    constexpr int PRODUCER_COUNT = 4;
+    constexpr int PACKETS_PER_PRODUCER = 20000;
+
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    DispatchingScheduler scheduler(tunnels, std::make_unique<SizeModuloSelector>(4));
+    scheduler.Start();
+
+    std::vector<std::vector<std::shared_ptr<Packet>>> produced(PRODUCER_COUNT);
+    std::vector<std::thread> producers;
+    for (int p = 0; p < PRODUCER_COUNT; ++p)
+    {
+        producers.emplace_back(
+            [&, p]
+            {
+                for (int i = 0; i < PACKETS_PER_PRODUCER; ++i)
+                {
+                    auto packet = make_packet(static_cast<std::uint64_t>(i), 100);
+                    produced[p].push_back(packet);
+                    scheduler.Enqueue(packet);
+                }
+            });
+    }
+
+    // Stop as soon as traffic is flowing, while producers are (most likely) still enqueuing.
+    // Whatever the interleaving, the invariants below must hold.
+    ASSERT_TRUE(tunnels->WaitForRecords(1));
+    scheduler.Stop();
+    for (auto& producer : producers)
+    {
+        producer.join();
+    }
+
+    const auto records = tunnels->Records();
+    const DispatchStats stats = scheduler.GetStats();
+    EXPECT_EQ(stats.m_sent, records.size());
+    EXPECT_EQ(stats.m_enqueued, records.size()); // every accepted packet was sent
+    EXPECT_EQ(stats.m_enqueued + stats.m_rejected,
+              static_cast<std::uint64_t>(PRODUCER_COUNT * PACKETS_PER_PRODUCER));
+
+    std::set<const Packet*> all_produced;
+    for (const auto& producer_packets : produced)
+    {
+        for (const auto& packet : producer_packets)
+        {
+            all_produced.insert(packet.get());
+        }
+    }
+    std::set<const Packet*> sent;
+    for (const auto& record : records)
+    {
+        EXPECT_TRUE(sent.insert(record.m_packet.get()).second) << "duplicate send";
+        EXPECT_EQ(all_produced.count(record.m_packet.get()), 1U) << "unknown packet sent";
+    }
+}
+
+TEST(DispatchingSchedulerTest, PacketsSentWhileRunning_NotOnlyAtShutdown)
+{
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    DispatchingScheduler scheduler(tunnels, std::make_unique<SizeModuloSelector>(4));
+    scheduler.Start();
+
+    scheduler.Enqueue(make_packet(0, 100));
+    EXPECT_TRUE(tunnels->WaitForRecords(1)); // delivered before Stop() is called
+
+    scheduler.Stop();
+    EXPECT_EQ(scheduler.GetStats().m_sent, 1U);
+}
