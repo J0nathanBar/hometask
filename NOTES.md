@@ -54,6 +54,32 @@ Step 1 decisions, 2026-12-11. Option labels refer to `plans/step1_round_robin.md
 - The user allowed a small edit to `tests/CMakeLists.txt` and a new file in
   `include/scheduler/abstract/` (`i_scheduler.h` itself stays protected).
 
+Step 2 decisions, 2026-12-12. Plan: `plans/step2_const_target_bitrate.md`.
+
+### D10: proportional metric, lowest sent/target ratio with look-ahead
+- Options: A) lowest `(bytes_sent_i + size) / target_i`. B) max absolute headroom
+  `target_i * t - sent_i`. C) smooth weighted round robin over packet counts.
+- Chosen: A. It is the user's "push to the most available tunnel" idea, with load normalized
+  by target.
+- Why: it gives a 1:2:4:8 split at any input rate, and every prefix of the stream stays within
+  about one packet of the ideal split.
+- Rejected: B water-fills when input (about 12 Mbps, measured) is below the targets (30 Mbps):
+  tunnels 0 and 1 get nothing, and 2 and 3 split 2:10. Above target, B spreads the surplus
+  evenly instead of in proportion, and it needs a clock. C counts packets, not bytes, and
+  sizes vary from 32 to 1400 B.
+- Defaults that came with it:
+  - Exact integer comparison `(s_i+L)*t_j < (s_j+L)*t_i`. Units cancel. Overflow only past
+    about 1e15 bytes per tunnel.
+  - Ties go to the lowest index.
+  - A zero-target tunnel is never chosen. An empty or all-zero target vector throws.
+  - The helper is queried once, in the constructor. The targets live in the selector (R1).
+  - Byte counters are cumulative. Step 3 needs a reset or decay when the targets change.
+
+### D11: main wiring
+- Chosen: main hard-codes `ConstTargetBitrateScheduler` with `ConstTargetBitrate`, as D9 did
+  for RR. Rejected: a CLI argument (more code in main), and a config key (configs are
+  protected).
+
 <!--
 Template:
 ### D1: <title> (YYYY-MM-DD)
@@ -66,14 +92,12 @@ Template:
 ## Open questions (need a decision)
 
 1–3. Resolved in Step 1 (D-send, D2).
-4. **Proportional algorithm (Steps 2/3).** Candidates: deficit/byte-credit based,
-   smooth weighted round robin, lowest sent/target ratio.
+4. Resolved for Step 2 by D10. Step 3 still has to decide how the counters react to new targets.
 5. **How to handle bug B1** (RandomTargetBitrate never changes) for Step 3.
 6. **What's in the submission ZIP** (CLAUDE.md, NOTES.md, .claude/?).
 7. **Git workflow.** Step 1 uses branch `step1-round-robin` with one commit per plan item.
    Still open: how steps get merged.
-8. **Absolute vs ratio targets.** Targets sum to 22–30 Mbps vs ~6.7 Mbps input (estimated
-   from spec, not measured), so tunnels will always be under target. Aim for ratios?
+8. Resolved by D10: aim for ratios.
 
 Step 1 decision list with options: `plans/step1_round_robin.md`.
 
