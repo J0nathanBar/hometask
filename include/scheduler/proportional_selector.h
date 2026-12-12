@@ -55,6 +55,10 @@ class ProportionalSelector final : public ITunnelSelector
     const std::vector<std::uint64_t>& BytesAssigned() const;
 
   private:
+    // SetTargets' arithmetic: the counters under `targets_kbps`, each tunnel keeping its byte
+    // deviation from its ideal share. Doesn't modify the selector.
+    std::vector<std::uint64_t> carried_bytes(const std::vector<std::uint64_t>& targets_kbps) const;
+
     // True if tunnel a would be strictly less loaded than tunnel b after taking `size` bytes:
     //   (bytes_a + size) / w_a  <  (bytes_b + size) / w_b.
     // Precondition: w_b > 0. Returns false if w_a == 0.

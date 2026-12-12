@@ -2,8 +2,15 @@
 
 #include <algorithm>
 #include <iterator>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
+
+// File-local: sum of the values.
+static std::uint64_t sum(const std::vector<std::uint64_t>& values)
+{
+    return std::accumulate(values.begin(), values.end(), std::uint64_t{0});
+}
 
 // File-local: returns the lowest index with a non-zero target; throws if there is none.
 static std::size_t first_eligible_index(const std::vector<std::uint64_t>& targets_kbps)
@@ -34,20 +41,25 @@ void ProportionalSelector::SetTargets(const std::vector<std::uint64_t>& targets_
         throw std::invalid_argument("ProportionalSelector: SetTargets changes the tunnel count");
     }
     const std::size_t first_eligible = first_eligible_index(targets_kbps);
+    std::vector<std::uint64_t> bytes = carried_bytes(targets_kbps);
+    std::vector<std::uint64_t> targets_copy = targets_kbps; // may throw: do it before committing
 
-    std::uint64_t total_bytes = 0;
-    std::uint64_t old_total_target = 0;
-    std::uint64_t new_total_target = 0;
-    for (std::size_t i = 0; i < targets_kbps.size(); ++i)
-    {
-        total_bytes += m_bytes_assigned[i];
-        old_total_target += m_targets_kbps[i];
-        new_total_target += targets_kbps[i];
-    }
+    // Commit: swaps only, nothing below throws.
+    m_targets_kbps.swap(targets_copy);
+    m_bytes_assigned.swap(bytes);
+    m_first_eligible = first_eligible;
+}
 
-    // Keep each tunnel's deviation from its ideal share, in bytes:
-    //   bytes_i' = ideal_i(new targets) + (bytes_i - ideal_i(old targets)),  ideal_i = w_i·S/W.
-    // The deviations sum to about 0, so S is kept up to rounding.
+// Keeps each tunnel's deviation from its ideal share, in bytes:
+//   bytes_i' = ideal_i(new targets) + (bytes_i - ideal_i(old targets)),  ideal_i = w_i·S/W.
+// The deviations sum to about 0, so S is kept up to rounding.
+std::vector<std::uint64_t>
+ProportionalSelector::carried_bytes(const std::vector<std::uint64_t>& targets_kbps) const
+{
+    const std::uint64_t total_bytes = sum(m_bytes_assigned);
+    const std::uint64_t old_total_target = sum(m_targets_kbps);
+    const std::uint64_t new_total_target = sum(targets_kbps);
+
     std::vector<std::uint64_t> bytes(targets_kbps.size(), 0);
     for (std::size_t i = 0; i < targets_kbps.size(); ++i)
     {
@@ -64,12 +76,7 @@ void ProportionalSelector::SetTargets(const std::vector<std::uint64_t>& targets_
         // A tunnel far behind whose share shrank below its debt: forgive the rest of the debt.
         bytes[i] = carried > 0 ? static_cast<std::uint64_t>(carried) : 0;
     }
-
-    std::vector<std::uint64_t> targets_copy = targets_kbps; // may throw: do it before committing
-    // Commit: swaps only, nothing below throws.
-    m_targets_kbps.swap(targets_copy);
-    m_bytes_assigned.swap(bytes);
-    m_first_eligible = first_eligible;
+    return bytes;
 }
 
 const std::vector<std::uint64_t>& ProportionalSelector::BytesAssigned() const
