@@ -5,14 +5,18 @@
 #include "scheduler/proportional_selector.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <memory>
+#include <numeric>
+#include <random>
 #include <stdexcept>
 #include <vector>
 
+using ::testing::Invoke;
 using ::testing::Return;
 using ::testing::Throw;
 
@@ -92,30 +96,92 @@ TEST(DynamicTargetSelectorTest, UnchangedTargets_CountersKept_SameChoicesAsStep2
     }
 }
 
-TEST(DynamicTargetSelectorTest, ChangedTargets_CountersRestart_NewSplitWithinBound)
+TEST(DynamicTargetSelectorTest, ChangedTargets_CountersRescaled)
 {
     auto helper = std::make_shared<MockTargetBitrateHelper>();
     EXPECT_CALL(*helper, GetTargetBitrateKbps())
         .WillOnce(Return(TARGETS))
         .WillRepeatedly(Return(NEW_TARGETS));
     DynamicTargetSelector selector(helper);
-    ProportionalSelector old_reference(TARGETS);
-    expect_same_choices(selector, old_reference, 0, 300);
+    ProportionalSelector reference(TARGETS);
+    expect_same_choices(selector, reference, 0, 300);
 
     selector.Refresh();
     EXPECT_EQ(selector.Targets(), NEW_TARGETS);
 
-    // Same choices as a selector that starts from zero with the new targets: the counters
-    // restarted (with kept counters, tunnel 0's 300 packets of history would change the picks).
-    ProportionalSelector new_reference(NEW_TARGETS);
-    std::vector<std::uint64_t> bytes(4, 0);
-    for (std::uint64_t i = 300; i < 1300; ++i)
+    // Same choices as the reference after the same rescale: SetTargets is what Refresh applied.
+    reference.SetTargets(NEW_TARGETS);
+    expect_same_choices(selector, reference, 300, 1300);
+}
+
+// Long-run share when the targets change on every refresh. The ideal for each 25 ms window is
+// the window's bytes split by that window's targets; the cumulative bytes per tunnel must stay
+// within 0.2% of the cumulative ideal (measured worst: about 0.05%). Resetting the counters on
+// each change (the first D14) fails this: the look-ahead gives the first packets of every window
+// to the largest tunnel, so tunnel 0 fell 22-100% short with slow drift. Rescaling the counters
+// (bytes·w'/w) failed it too: about 1% with random redraws at 5 packets per window.
+TEST(DynamicTargetSelectorTest, TargetsChangingEveryRefresh_LongRunShareFollowsTargets)
+{
+    struct Scenario
     {
-        const Packet packet(i, mixed_size(i));
-        const std::uint64_t tunnel = selector.SelectTunnel(packet);
-        ASSERT_EQ(tunnel, new_reference.SelectTunnel(packet)) << "packet " << i;
-        bytes[tunnel] += packet.m_size_bytes;
-        ASSERT_EQ(CheckProportionalBound(bytes, NEW_TARGETS, MAX_SIZE), "") << "packet " << i;
+        const char* m_name;
+        std::uint64_t m_packets_per_window;
+        bool m_random_redraw; // else: slow drift around TARGETS that keeps their order
+    };
+    const std::vector<Scenario> scenarios{
+        {"drift, 37 pkt/window (~1500 pkt/s)", 37, false},
+        {"drift, 5 pkt/window (~200 pkt/s)", 5, false},
+        {"random redraw, 37 pkt/window", 37, true},
+        {"random redraw, 5 pkt/window", 5, true},
+    };
+    constexpr std::uint64_t WINDOWS = 4000; // 100 s of 25 ms windows
+
+    for (const Scenario& scenario : scenarios)
+    {
+        SCOPED_TRACE(scenario.m_name);
+        std::mt19937 rng(7);
+        std::uniform_int_distribution<std::uint64_t> redraw(1000, 10000);
+        std::uint64_t tick = 0;
+        auto next_targets = [&]
+        {
+            std::vector<std::uint64_t> targets(TARGETS.size());
+            for (std::size_t i = 0; i < targets.size(); ++i)
+            {
+                // Drift: +-20 kbps, different phase per tunnel, so every tick is a change.
+                targets[i] = scenario.m_random_redraw ? redraw(rng)
+                                                      : TARGETS[i] + 20 * ((tick + i) % 3) - 20;
+            }
+            ++tick;
+            return targets;
+        };
+        auto helper = std::make_shared<MockTargetBitrateHelper>();
+        EXPECT_CALL(*helper, GetTargetBitrateKbps()).WillRepeatedly(Invoke(next_targets));
+        DynamicTargetSelector selector(helper);
+
+        std::vector<std::uint64_t> actual(TARGETS.size(), 0);
+        std::vector<double> ideal(TARGETS.size(), 0.0);
+        std::uint64_t packet_id = 0;
+        for (std::uint64_t window = 0; window < WINDOWS; ++window)
+        {
+            const std::vector<std::uint64_t> targets = selector.Targets();
+            const double total_target =
+                static_cast<double>(std::accumulate(targets.begin(), targets.end(), 0ULL));
+            for (std::uint64_t p = 0; p < scenario.m_packets_per_window; ++p, ++packet_id)
+            {
+                const std::size_t size = 100 + (packet_id * 7919U) % 1101;
+                actual[selector.SelectTunnel(Packet(packet_id, size))] += size;
+                for (std::size_t i = 0; i < targets.size(); ++i)
+                {
+                    ideal[i] += static_cast<double>(size * targets[i]) / total_target;
+                }
+            }
+            selector.Refresh();
+        }
+        for (std::size_t i = 0; i < TARGETS.size(); ++i)
+        {
+            const double error = (static_cast<double>(actual[i]) - ideal[i]) / ideal[i];
+            EXPECT_LT(std::abs(error), 0.002) << "tunnel " << i << " error " << error * 100 << "%";
+        }
     }
 }
 

@@ -56,7 +56,7 @@ void DynamicTargetSelector::Refresh()
     std::vector<std::uint64_t> targets = m_helper->GetTargetBitrateKbps();
     if (targets == m_targets_kbps)
     {
-        return; // unchanged: keep the counters (D14)
+        return; // unchanged: nothing to rescale
     }
     if (targets.size() != m_targets_kbps.size())
     {
@@ -64,13 +64,11 @@ void DynamicTargetSelector::Refresh()
                                  std::to_string(targets.size()) + " targets, expected " +
                                  std::to_string(m_targets_kbps.size()));
     }
-    // Build first: the constructor throws on empty or all-zero targets, leaving us unchanged.
-    ProportionalSelector fresh(targets);
-    m_selector = std::move(fresh);
+    m_selector.SetTargets(targets); // validates first; throws without changing anything
     m_targets_kbps = std::move(targets);
     for (std::size_t i = 0; i < m_targets_kbps.size(); ++i)
     {
-        LOG_DEBUG("DynamicTargetSelector: tunnel {} new target {} kbps", i, m_targets_kbps[i]);
+        LOG_TRACE("DynamicTargetSelector: tunnel {} new target {} kbps", i, m_targets_kbps[i]);
     }
 }
 

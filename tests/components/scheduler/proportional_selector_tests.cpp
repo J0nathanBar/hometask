@@ -160,3 +160,70 @@ TEST(ProportionalSelectorTest, ConstTargetBitrateHelper_BoundHoldsAfterEveryPack
         ASSERT_EQ(CheckProportionalBound(bytes, targets, MAX_SIZE), "") << "after packet " << i;
     }
 }
+
+TEST(ProportionalSelectorTest, SetTargets_CarriesByteDeviationFromIdealShare)
+{
+    ProportionalSelector selector({1, 2});
+    selector.SelectTunnel(Packet(0, 1000)); // t1
+    selector.SelectTunnel(Packet(1, 1000)); // t0 (tie)
+    ASSERT_EQ(selector.BytesAssigned(), (std::vector<std::uint64_t>{1000, 1000}));
+
+    // S = 2000. Old ideal 666 / 1333, so t0 is +334 and t1 is -333.
+    // New ideal 1500 / 500, plus the carried deviation.
+    selector.SetTargets({3, 1});
+    EXPECT_EQ(selector.BytesAssigned(), (std::vector<std::uint64_t>{1834, 167}));
+}
+
+TEST(ProportionalSelectorTest, SetTargets_DebtLargerThanNewShare_ClampedToZero)
+{
+    ProportionalSelector selector({1, 2});
+    selector.SelectTunnel(Packet(0, 1000));
+    selector.SelectTunnel(Packet(1, 1000)); // {1000, 1000}: t1 is 333 behind
+
+    // New ideal for t1 is 2000 / 1001 = 1 byte, less than its 333 B debt.
+    selector.SetTargets({1000, 1});
+    EXPECT_EQ(selector.BytesAssigned(), (std::vector<std::uint64_t>{2332, 0}));
+}
+
+TEST(ProportionalSelectorTest, SetTargets_EnabledTunnelStartsAtCommonLevel_DisabledIsZeroed)
+{
+    ProportionalSelector selector({0, 2, 2});
+    for (int i = 0; i < 4; ++i)
+    {
+        selector.SelectTunnel(Packet(0, 500));
+    }
+    ASSERT_EQ(selector.BytesAssigned(), (std::vector<std::uint64_t>{0, 1000, 1000}));
+
+    selector.SetTargets({4, 2, 2}); // t0 enabled at its ideal share 4·2000/8; no deviations
+    EXPECT_EQ(selector.BytesAssigned(), (std::vector<std::uint64_t>{1000, 500, 500}));
+
+    selector.SetTargets({4, 0, 2}); // t1 disabled; S = 2000, new ideals 1333 / 0 / 666
+    EXPECT_EQ(selector.BytesAssigned(), (std::vector<std::uint64_t>{1333, 0, 666}));
+    for (int i = 0; i < 30; ++i)
+    {
+        EXPECT_NE(selector.SelectTunnel(Packet(0, 500)), 1U);
+    }
+}
+
+TEST(ProportionalSelectorTest, SetTargets_Invalid_ThrowsAndChangesNothing)
+{
+    ProportionalSelector selector({2000, 4000, 8000, 16000});
+    ProportionalSelector reference({2000, 4000, 8000, 16000});
+    for (std::uint64_t i = 0; i < 50; ++i)
+    {
+        selector.SelectTunnel(Packet(i, mixed_size(i)));
+        reference.SelectTunnel(Packet(i, mixed_size(i)));
+    }
+    const std::vector<std::uint64_t> bytes_before = selector.BytesAssigned();
+
+    EXPECT_THROW(selector.SetTargets({}), std::invalid_argument);
+    EXPECT_THROW(selector.SetTargets({0, 0, 0, 0}), std::invalid_argument);
+    EXPECT_THROW(selector.SetTargets({1000, 1000, 1000}), std::invalid_argument);
+
+    EXPECT_EQ(selector.BytesAssigned(), bytes_before);
+    for (std::uint64_t i = 50; i < 200; ++i)
+    {
+        const Packet packet(i, mixed_size(i));
+        ASSERT_EQ(selector.SelectTunnel(packet), reference.SelectTunnel(packet));
+    }
+}

@@ -37,6 +37,23 @@ class ProportionalSelector final : public ITunnelSelector
     std::uint64_t SelectTunnel(const Packet& packet) override;
     std::size_t TunnelCount() const override;
 
+    // Replaces the targets, carrying each tunnel's deviation from its ideal share, in bytes
+    // (decision D14, revised). With S = total bytes and ideal_i = w_i·S/W:
+    //   bytes_i' = ideal_i(new targets) + (bytes_i - ideal_i(old targets)).
+    // A tunnel ahead of its share stays ahead by the same bytes, one behind is repaid, so the
+    // cumulative error stays bounded however often targets change. Resetting to zero instead
+    // handed the first packets after every change to the largest tunnel (a steady bias), and
+    // rescaling bytes_i·w_i'/w_i let the error random-walk. Edge cases: a tunnel whose new target
+    // is 0 is set to 0 (never chosen); one enabled from 0 starts at its ideal share; a negative
+    // result is clamped to 0 (the rest of that debt is forgiven); integer division loses at most
+    // 1 byte per tunnel per change. After this call the counters are virtual, not bytes sent.
+    // Throws std::invalid_argument (and changes nothing) if targets_kbps is empty, all zero, or
+    // of a different size.
+    void SetTargets(const std::vector<std::uint64_t>& targets_kbps);
+
+    // Bytes currently charged to each tunnel (rescaled by SetTargets). For tests and logging.
+    const std::vector<std::uint64_t>& BytesAssigned() const;
+
   private:
     // True if tunnel a would be strictly less loaded than tunnel b after taking `size` bytes:
     //   (bytes_a + size) / w_a  <  (bytes_b + size) / w_b.

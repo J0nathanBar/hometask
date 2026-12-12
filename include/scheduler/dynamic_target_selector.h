@@ -15,10 +15,10 @@
 //
 // The dispatcher calls Refresh() about every RefreshPeriod() (decision D13). Refresh() queries the
 // helper; if the targets are unchanged nothing happens, so the byte counters keep going exactly as
-// in Step 2. If they changed, a new ProportionalSelector replaces the old one, i.e. the counters
-// restart under the new targets (decision D14). The Step 2 bound therefore holds within each
-// stretch of constant targets; the rounding error left at a change (at most (N-1)·L_max) is not
-// carried over.
+// in Step 2. If they changed, ProportionalSelector::SetTargets carries each tunnel's deviation
+// from its ideal share, in bytes, over to the new targets (decision D14, revised). The cumulative
+// error is therefore bounded however often the targets change; resetting the counters instead
+// handed the first packets of every window to the largest tunnel, a steady bias.
 //
 // A bad helper result (exception, empty, all zero, or a different tunnel count) makes Refresh()
 // throw and leaves the current targets and counters untouched.

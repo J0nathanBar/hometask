@@ -5,21 +5,76 @@
 #include <stdexcept>
 #include <utility>
 
-ProportionalSelector::ProportionalSelector(std::vector<std::uint64_t> targets_kbps)
-    : m_targets_kbps(std::move(targets_kbps)), m_bytes_assigned(m_targets_kbps.size(), 0)
+// File-local: returns the lowest index with a non-zero target; throws if there is none.
+static std::size_t first_eligible_index(const std::vector<std::uint64_t>& targets_kbps)
 {
-    if (m_targets_kbps.empty())
+    if (targets_kbps.empty())
     {
         throw std::invalid_argument("ProportionalSelector: targets are empty");
     }
-    const auto first_non_zero = std::find_if(m_targets_kbps.begin(), m_targets_kbps.end(),
+    const auto first_non_zero = std::find_if(targets_kbps.begin(), targets_kbps.end(),
                                              [](std::uint64_t target) { return target != 0; });
-    if (first_non_zero == m_targets_kbps.end())
+    if (first_non_zero == targets_kbps.end())
     {
         throw std::invalid_argument("ProportionalSelector: all targets are zero");
     }
-    m_first_eligible =
-        static_cast<std::size_t>(std::distance(m_targets_kbps.begin(), first_non_zero));
+    return static_cast<std::size_t>(std::distance(targets_kbps.begin(), first_non_zero));
+}
+
+ProportionalSelector::ProportionalSelector(std::vector<std::uint64_t> targets_kbps)
+    : m_targets_kbps(std::move(targets_kbps)), m_bytes_assigned(m_targets_kbps.size(), 0),
+      m_first_eligible(first_eligible_index(m_targets_kbps))
+{
+}
+
+void ProportionalSelector::SetTargets(const std::vector<std::uint64_t>& targets_kbps)
+{
+    if (targets_kbps.size() != m_targets_kbps.size())
+    {
+        throw std::invalid_argument("ProportionalSelector: SetTargets changes the tunnel count");
+    }
+    const std::size_t first_eligible = first_eligible_index(targets_kbps);
+
+    std::uint64_t total_bytes = 0;
+    std::uint64_t old_total_target = 0;
+    std::uint64_t new_total_target = 0;
+    for (std::size_t i = 0; i < targets_kbps.size(); ++i)
+    {
+        total_bytes += m_bytes_assigned[i];
+        old_total_target += m_targets_kbps[i];
+        new_total_target += targets_kbps[i];
+    }
+
+    // Keep each tunnel's deviation from its ideal share, in bytes:
+    //   bytes_i' = ideal_i(new targets) + (bytes_i - ideal_i(old targets)),  ideal_i = w_i·S/W.
+    // The deviations sum to about 0, so S is kept up to rounding.
+    std::vector<std::uint64_t> bytes(targets_kbps.size(), 0);
+    for (std::size_t i = 0; i < targets_kbps.size(); ++i)
+    {
+        if (targets_kbps[i] == 0)
+        {
+            continue; // never chosen again while its target is 0
+        }
+        const auto ideal_old =
+            static_cast<std::int64_t>(m_targets_kbps[i] * total_bytes / old_total_target);
+        const auto ideal_new =
+            static_cast<std::int64_t>(targets_kbps[i] * total_bytes / new_total_target);
+        const std::int64_t carried =
+            ideal_new + (static_cast<std::int64_t>(m_bytes_assigned[i]) - ideal_old);
+        // A tunnel far behind whose share shrank below its debt: forgive the rest of the debt.
+        bytes[i] = carried > 0 ? static_cast<std::uint64_t>(carried) : 0;
+    }
+
+    std::vector<std::uint64_t> targets_copy = targets_kbps; // may throw: do it before committing
+    // Commit: swaps only, nothing below throws.
+    m_targets_kbps.swap(targets_copy);
+    m_bytes_assigned.swap(bytes);
+    m_first_eligible = first_eligible;
+}
+
+const std::vector<std::uint64_t>& ProportionalSelector::BytesAssigned() const
+{
+    return m_bytes_assigned;
 }
 
 std::uint64_t ProportionalSelector::SelectTunnel(const Packet& packet)

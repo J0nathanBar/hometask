@@ -107,15 +107,26 @@ Step 3 decisions, 2026-12-12. Plan: `plans/step3_dynamic_target_bitrate.md`.
 - Costs accepted: an optional hook in `ITunnelSelector` (defaults to no-op), and about 40
   dispatcher wake-ups per second even when idle.
 
-### D14: counters on a target change, reset only when the targets change
-- Options: A) reset only if the new vector differs. B) reset every 25 ms. C) carry the deficit
-  over (per-tunnel credit).
-- Chosen: A, implemented by building a new `ProportionalSelector`. Identical targets keep the
-  counters, so constant targets behave exactly like Step 2.
-- Cost: each window's rounding error (at most (N-1)·L_max, about 4.2 KB, against about 25 KB per
-  25 ms window at 1500 pkt/s) is forgotten, not repaid, so the error over many changes can add up.
-- Rejected: B is worse than Step 2 when targets don't change. C needs a new algorithm, proof,
-  and a cap against bursts.
+### D14: counters on a target change, carry each tunnel's byte deviation (revised 2026-12-12)
+- First choice was A) reset only when the targets change. Both Step 3 reviewers (cpp-reviewer and
+  qa-auditor) showed it is biased: after a reset the look-ahead sends the first packets to the
+  largest tunnel, so with targets that drift a little every tick the smallest tunnel lost
+  22% (37 pkt/window) to 100% (5 pkt/window) of its share (measured with the real selector,
+  `TargetsChangingEveryRefresh_LongRunShareFollowsTargets` with the old code).
+- Options then: rescale the counters `s_i·w_i'/w_i` (keeps normalized load); carry the byte
+  deviation; reset only on big changes; keep A and document.
+- The user chose rescaling first. Measured: drift fixed (≤ 0.14%), but with random redraws the
+  error random-walks (0.96% at 5 pkt/window over 100 s, growing with √changes), because each
+  change multiplies a tunnel's byte deviation by `w'/w`.
+- Chosen (user, after the measurements): carry the byte deviation,
+  `s_i' = w_i'·S/W' + (s_i − w_i·S/W)` in `ProportionalSelector::SetTargets`. The cumulative
+  error is the current deviation, bounded at about (N-1)·L_max whatever the number of changes.
+  Measured worst over 100 s of per-tick changes: about 0.05% (all four scenarios).
+- Costs accepted: signed int64 arithmetic; a tunnel that is behind is repaid with a short burst
+  (bounded by its deviation); a negative result is clamped to 0 (debt forgiven); up to 1 byte of
+  rounding per tunnel per change; counters become virtual, not bytes sent. Identical targets
+  skip `SetTargets`, so constant targets behave exactly like Step 2.
+- Overflow: `w_i·S` needs S < 2^64 / max target, the same order as D12.
 
 ### D15: bug B1, report only
 - `RandomTargetBitrate` is not changed. Unit tests use the mock helper with changing targets;
