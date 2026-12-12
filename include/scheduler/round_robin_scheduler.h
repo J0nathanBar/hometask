@@ -27,7 +27,7 @@ class RoundRobinSelector : public ITunnelSelector
 
 // Step 1 scheduler: a DispatchingScheduler that uses RoundRobinSelector.
 // Lifecycle and threading are those of DispatchingScheduler (Start / Enqueue / Stop).
-class RoundRobinScheduler : public DispatchingScheduler
+class RoundRobinScheduler final : public DispatchingScheduler
 {
   public:
     static constexpr std::size_t DEFAULT_TUNNEL_COUNT = 4;

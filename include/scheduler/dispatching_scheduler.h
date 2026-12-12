@@ -42,6 +42,12 @@ struct DispatchStats
 // - Enqueue before Start() is fine: the packet is sent once Start() runs. If Stop() runs without
 //   Start(), queued packets are not sent (that would break the single-thread rule); they are
 //   logged at ERROR and counted in DispatchStats::m_undelivered.
+//
+// Subclassing rule: a subclass must not own state that the dispatcher thread uses. The base
+// destructor stops and joins the dispatcher only after the subclass's members are destroyed,
+// so such state would be used after free. Put per-policy state (e.g. a target-bitrate helper)
+// in the ITunnelSelector: the base owns it and destroys it after the join. Concrete
+// schedulers should be `final` and only forward constructor arguments.
 class DispatchingScheduler : public IScheduler
 {
   public:
