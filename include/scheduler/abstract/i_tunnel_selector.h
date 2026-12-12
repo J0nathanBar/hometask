@@ -22,14 +22,16 @@ class ITunnelSelector
     virtual std::size_t TunnelCount() const = 0;
 
     // How often the dispatcher calls Refresh(). Zero (the default) means never. Read once, when
-    // the dispatcher thread starts.
+    // the dispatcher thread starts. Must be small enough that steady_clock::now() + period does
+    // not overflow (DynamicTargetSelector allows at most an hour).
     virtual std::chrono::steady_clock::duration RefreshPeriod() const
     {
         return std::chrono::steady_clock::duration::zero();
     }
 
-    // Called on the dispatcher thread about every RefreshPeriod(), between packets, also when no
-    // packets arrive. May throw: the dispatcher logs it, counts it and keeps the selector in use,
-    // so an implementation should leave its state unchanged when it throws.
+    // Called on the dispatcher thread at the first batch boundary after each RefreshPeriod()
+    // deadline, also when no packets arrive. A long batch (backlog or slow sends) delays it. May
+    // throw: the dispatcher logs it, counts it and keeps the selector in use, so an implementation
+    // should leave its state unchanged when it throws.
     virtual void Refresh() {}
 };

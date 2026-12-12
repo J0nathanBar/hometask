@@ -35,7 +35,7 @@ namespace
         {
         }
 
-        std::vector<uint64_t> GetTargetBitrateKbps() const override
+        std::vector<std::uint64_t> GetTargetBitrateKbps() const override
         {
             std::size_t call_index = 0;
             {
@@ -197,4 +197,36 @@ TEST(DynamicTargetBitrateSchedulerTest, ConcurrentProducersWhileRefreshing_Exact
     const DispatchStats stats = scheduler.GetStats();
     EXPECT_EQ(stats.m_sent, TOTAL_PACKETS);
     EXPECT_EQ(stats.m_refresh_failures, 0U);
+}
+
+TEST(DynamicTargetBitrateSchedulerTest, BadRefreshResult_CountedOldTargetsKeptAllSent)
+{
+    // Every refresh returns 3 targets for 4 tunnels: Refresh throws, the dispatcher counts it and
+    // the split keeps following the constructor's targets.
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    auto helper = std::make_shared<ScriptedTargetHelper>(
+        TARGETS, std::vector<std::uint64_t>{1000, 1000, 1000});
+    DynamicTargetBitrateScheduler scheduler(tunnels, helper, FAST_PERIOD);
+
+    scheduler.Start();
+    ASSERT_TRUE(helper->WaitForCalls(3));
+    for (std::uint64_t i = 0; i < 1500; ++i)
+    {
+        scheduler.Enqueue(std::make_shared<Packet>(i, 100 + (i * 7919U) % 1101));
+    }
+    scheduler.Stop();
+
+    const auto records = tunnels->Records();
+    ASSERT_EQ(records.size(), 1500U);
+    std::vector<std::uint64_t> bytes(4, 0);
+    for (const auto& record : records)
+    {
+        bytes[record.m_tunnel_id] += record.m_packet->m_size_bytes;
+    }
+    EXPECT_EQ(CheckProportionalBound(bytes, TARGETS, MAX_SIZE), "");
+    const DispatchStats stats = scheduler.GetStats();
+    EXPECT_EQ(stats.m_sent, 1500U);
+    EXPECT_EQ(stats.m_send_failures, 0U);
+    EXPECT_GE(stats.m_refresh_failures, 2U); // every call after the constructor's failed
+    EXPECT_EQ(stats.m_refresh_failures, helper->CallThreads().size() - 1);
 }

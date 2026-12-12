@@ -29,9 +29,10 @@ class DynamicTargetSelector final : public ITunnelSelector
 {
   public:
     static constexpr std::chrono::milliseconds DEFAULT_REFRESH_PERIOD{25};
+    static constexpr std::chrono::hours MAX_REFRESH_PERIOD{1}; // keeps now() + period in range
 
     // Queries the helper once. Throws std::invalid_argument if the helper is null, the period is
-    // not positive, or the first targets are empty or all zero.
+    // not in (0, MAX_REFRESH_PERIOD], or the first targets are empty or all zero.
     explicit DynamicTargetSelector(
         std::shared_ptr<ITargetBitrateHelper> helper,
         std::chrono::steady_clock::duration refresh_period = DEFAULT_REFRESH_PERIOD);

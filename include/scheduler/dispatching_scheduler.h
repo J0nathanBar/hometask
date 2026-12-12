@@ -35,9 +35,10 @@ struct DispatchStats
 //
 // Periodic refresh: if the selector's RefreshPeriod() is non-zero, the dispatcher sleeps with
 // wait_until(next refresh) instead of an untimed wait, and calls ITunnelSelector::Refresh() on its
-// own thread once the deadline has passed: before sending the batch it just took, also when the
-// queue is idle. Missed deadlines are skipped, not replayed. A throwing Refresh() is logged and
-// counted in DispatchStats::m_refresh_failures; dispatching continues.
+// own thread at the first batch boundary after the deadline: before sending the batch it just
+// took, also when the queue is idle. A long batch delays the refresh until it is sent. Missed
+// deadlines are skipped, not replayed. A throwing Refresh() is logged and counted in
+// DispatchStats::m_refresh_failures; dispatching continues.
 //
 // Lifecycle: construct, Start(), Enqueue..., Stop(). Stop() drains every queued packet before
 // joining, so nothing is dropped. Stop() is idempotent and is also called by the destructor.

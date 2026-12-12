@@ -17,9 +17,10 @@ query_initial_targets(const std::shared_ptr<ITargetBitrateHelper>& helper,
     {
         throw std::invalid_argument("DynamicTargetSelector: helper is null");
     }
-    if (refresh_period <= std::chrono::steady_clock::duration::zero())
+    if (refresh_period <= std::chrono::steady_clock::duration::zero() ||
+        refresh_period > DynamicTargetSelector::MAX_REFRESH_PERIOD)
     {
-        throw std::invalid_argument("DynamicTargetSelector: refresh period must be positive");
+        throw std::invalid_argument("DynamicTargetSelector: refresh period must be in (0, 1 h]");
     }
     return helper->GetTargetBitrateKbps();
 }

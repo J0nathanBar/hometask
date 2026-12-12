@@ -51,13 +51,18 @@ TEST(DynamicTargetSelectorTest, NullHelper_Throws)
     EXPECT_THROW(DynamicTargetSelector(nullptr), std::invalid_argument);
 }
 
-TEST(DynamicTargetSelectorTest, NonPositivePeriod_ThrowsWithoutQuerying)
+TEST(DynamicTargetSelectorTest, PeriodOutOfRange_ThrowsWithoutQuerying)
 {
     auto helper = std::make_shared<MockTargetBitrateHelper>();
     EXPECT_CALL(*helper, GetTargetBitrateKbps()).Times(0);
     EXPECT_THROW(DynamicTargetSelector(helper, std::chrono::steady_clock::duration::zero()),
                  std::invalid_argument);
     EXPECT_THROW(DynamicTargetSelector(helper, std::chrono::milliseconds(-1)),
+                 std::invalid_argument);
+    // Too long: steady_clock::now() + period could overflow in the dispatcher.
+    EXPECT_THROW(DynamicTargetSelector(helper, std::chrono::steady_clock::duration::max()),
+                 std::invalid_argument);
+    EXPECT_THROW(DynamicTargetSelector(helper, std::chrono::hours(1) + std::chrono::seconds(1)),
                  std::invalid_argument);
 }
 

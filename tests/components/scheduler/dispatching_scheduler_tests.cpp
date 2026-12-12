@@ -569,3 +569,27 @@ TEST(DispatchingSchedulerTest, RefreshThrows_CountedAndDispatchContinues)
     EXPECT_EQ(stats.m_refresh_failures, selector_view->RefreshThreads().size());
     EXPECT_GE(stats.m_refresh_failures, 2U);
 }
+
+TEST(DispatchingSchedulerTest, LongRefreshPeriod_NotRefreshedPerBatch)
+{
+    // Deterministic guard against refreshing on every batch or spinning: with a one hour period
+    // no deadline passes during the test, so Refresh must never run however many batches go by.
+    auto tunnels = std::make_shared<RecordingTunnelManager>();
+    auto selector = std::make_unique<RefreshRecordingSelector>(std::chrono::hours(1), false);
+    RefreshRecordingSelector* selector_view = selector.get();
+    DispatchingScheduler scheduler(tunnels, std::move(selector));
+
+    scheduler.Start();
+    for (std::uint64_t i = 0; i < 200; ++i)
+    {
+        scheduler.Enqueue(make_packet(i, 100));
+        if (i % 20 == 0)
+        {
+            ASSERT_TRUE(tunnels->WaitForRecords(i + 1)); // force separate batches
+        }
+    }
+    scheduler.Stop();
+
+    EXPECT_EQ(tunnels->Records().size(), 200U);
+    EXPECT_TRUE(selector_view->RefreshThreads().empty());
+}
