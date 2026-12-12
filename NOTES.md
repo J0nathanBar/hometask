@@ -90,6 +90,54 @@ Step 2 decisions, 2026-12-12. Plan: `plans/step2_const_target_bitrate.md`.
   for RR. Rejected: a CLI argument (more code in main), and a config key (configs are
   protected).
 
+Step 3 decisions, 2026-12-12. Plan: `plans/step3_dynamic_target_bitrate.md`.
+
+### D13: who refreshes the targets every 25 ms, the dispatcher thread
+- Options: A) poller thread publishing a fresh `ProportionalSelector` through an atomic
+  `shared_ptr` (the user's first idea). B) dispatcher sleeps with `cv.wait_until(next_refresh)`
+  and calls `ITunnelSelector::Refresh()` on its own thread. C) lazy clock check per packet
+  inside `SelectTunnel`.
+- Chosen: B. All scheduling state stays on one thread: no atomics, no second thread lifecycle,
+  and it really polls every 25 ms. D5 had planned this.
+- Rejected: A. C++17 has no `std::atomic<shared_ptr>`; the free `atomic_load` on a `shared_ptr`
+  takes a hidden spinlock in libstdc++ on every packet; it adds a second thread to start, stop
+  and join (inside the selector because of R1), and is harder to test deterministically. Its one
+  advantage, a slow helper not delaying sends, doesn't apply: the provided helper takes
+  microseconds. C: no queries without traffic, so not literally "every 25 ms".
+- Costs accepted: an optional hook in `ITunnelSelector` (defaults to no-op), and about 40
+  dispatcher wake-ups per second even when idle.
+
+### D14: counters on a target change, reset only when the targets change
+- Options: A) reset only if the new vector differs. B) reset every 25 ms. C) carry the deficit
+  over (per-tunnel credit).
+- Chosen: A, implemented by building a new `ProportionalSelector`. Identical targets keep the
+  counters, so constant targets behave exactly like Step 2.
+- Cost: each window's rounding error (at most (N-1)·L_max, about 4.2 KB, against about 25 KB per
+  25 ms window at 1500 pkt/s) is forgotten, not repaid, so the error over many changes can add up.
+- Rejected: B is worse than Step 2 when targets don't change. C needs a new algorithm, proof,
+  and a cap against bursts.
+
+### D15: bug B1, report only
+- `RandomTargetBitrate` is not changed. Unit tests use the mock helper with changing targets;
+  main uses the provided helper, so the binary sees fixed (random) targets. Documented in
+  SOLUTION.md. Rejected: fixing the helper (provided code) and writing our own random helper
+  (main would not use `random_target_bitrate.cpp`).
+
+### D16: git workflow, stacked branches
+- Each step branches from the previous step's branch; the whole stack is merged into master at
+  the end, keeping every step's history. Step 3: `step3-dynamic-target-bitrate` from
+  `step2-const-target-bitrate`.
+
+### Defaults accepted with the Step 3 plan
+- A failed refresh keeps the old targets: the helper throws, or returns an empty, all-zero or
+  different-size vector. `Refresh()` throws; the dispatcher logs at ERROR, counts it in
+  `DispatchStats::m_refresh_failures`, and continues.
+- The refresh runs before the swapped-out batch is sent, so that batch uses the fresh targets.
+  Missed ticks are skipped (`next = now + period`), never replayed.
+- The helper is first queried in the constructor; the first refresh is one period after
+  `Start()`.
+- Main hard-codes `DynamicTargetBitrateScheduler` with `RandomTargetBitrate` (as D9/D11).
+
 <!--
 Template:
 ### D1: <title> (YYYY-MM-DD)
@@ -102,11 +150,10 @@ Template:
 ## Open questions (need a decision)
 
 1–3. Resolved in Step 1 (D-send, D2).
-4. Resolved for Step 2 by D10. Step 3 still has to decide how the counters react to new targets.
-5. **How to handle bug B1** (RandomTargetBitrate never changes) for Step 3.
+4. Resolved by D10 (Step 2) and D14 (Step 3).
+5. Resolved by D15: report only.
 6. **What's in the submission ZIP** (CLAUDE.md, NOTES.md, .claude/?).
-7. **Git workflow.** Step 1 uses branch `step1-round-robin` with one commit per plan item.
-   Still open: how steps get merged.
+7. Resolved by D16: stacked branches, merged into master at the end.
 8. Resolved by D10: aim for ratios.
 
 Step 1 decision list with options: `plans/step1_round_robin.md`.
