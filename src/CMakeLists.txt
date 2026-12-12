@@ -12,6 +12,7 @@ set(CORE_SRC_FILES
     ${CMAKE_SOURCE_DIR}/src/target_bitrate_helper/const_target_bitrate.cpp
     ${CMAKE_SOURCE_DIR}/src/target_bitrate_helper/random_target_bitrate.cpp
     ${CMAKE_SOURCE_DIR}/src/scheduler/dispatching_scheduler.cpp
+    ${CMAKE_SOURCE_DIR}/src/scheduler/proportional_selector.cpp
     ${CMAKE_SOURCE_DIR}/src/scheduler/round_robin_scheduler.cpp
 )
 
