@@ -119,52 +119,60 @@ DispatchStats DispatchingScheduler::GetStats() const
 
 void DispatchingScheduler::dispatch_loop()
 {
-    using Clock = std::chrono::steady_clock;
     const Clock::duration period = m_selector->RefreshPeriod();
     const bool periodic = period > Clock::duration::zero();
     Clock::time_point next_refresh = Clock::now() + period;
 
     std::deque<std::shared_ptr<Packet>> batch;
-    while (true)
+    while (
+        take_batch(batch, periodic ? std::optional<Clock::time_point>(next_refresh) : std::nullopt))
     {
-        {
-            std::unique_lock<std::mutex> lock(m_mutex);
-            const auto ready = [this] { return m_stopping || !m_queue.empty(); };
-            if (periodic)
-            {
-                m_cv.wait_until(lock, next_refresh, ready); // may time out with nothing queued
-            }
-            else
-            {
-                m_cv.wait(lock, ready);
-            }
-            if (m_stopping && m_queue.empty())
-            {
-                return; // stopping and fully drained
-            }
-            batch.swap(m_queue);
-        }
-
         if (periodic)
         {
-            const Clock::time_point now = Clock::now();
-            if (now >= next_refresh)
-            {
-                try_refresh();
-                // Keep a fixed cadence; if we fell a whole period behind, skip the missed ticks.
-                next_refresh += period;
-                if (next_refresh <= now)
-                {
-                    next_refresh = now + period;
-                }
-            }
+            refresh_if_due(next_refresh, period); // before the batch, so it uses fresh targets
         }
-
         for (auto& packet : batch)
         {
             send_one(std::move(packet));
         }
         batch.clear();
+    }
+}
+
+bool DispatchingScheduler::take_batch(std::deque<std::shared_ptr<Packet>>& batch,
+                                      std::optional<Clock::time_point> deadline)
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    const auto ready = [this] { return m_stopping || !m_queue.empty(); };
+    if (deadline)
+    {
+        m_cv.wait_until(lock, *deadline, ready); // may time out with nothing queued
+    }
+    else
+    {
+        m_cv.wait(lock, ready);
+    }
+    if (m_stopping && m_queue.empty())
+    {
+        return false; // stopping and fully drained
+    }
+    batch.swap(m_queue);
+    return true;
+}
+
+void DispatchingScheduler::refresh_if_due(Clock::time_point& next_refresh, Clock::duration period)
+{
+    const Clock::time_point now = Clock::now();
+    if (now < next_refresh)
+    {
+        return;
+    }
+    try_refresh();
+    // Keep a fixed cadence; if we fell a whole period behind, skip the missed ticks.
+    next_refresh += period;
+    if (next_refresh <= now)
+    {
+        next_refresh = now + period;
     }
 }
 

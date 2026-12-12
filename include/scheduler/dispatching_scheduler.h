@@ -5,11 +5,13 @@
 #include "scheduler/abstract/i_tunnel_selector.h"
 #include "tunnel_manager/abstract/i_tunnel_manager.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -82,7 +84,17 @@ class DispatchingScheduler : public IScheduler
     DispatchStats GetStats() const;
 
   private:
+    using Clock = std::chrono::steady_clock;
+
     void dispatch_loop();
+    // Blocks until packets are queued, Stop() was called, or `deadline` (if any) passes, then
+    // swaps the whole queue into `batch` (possibly empty after a timeout). Returns false once
+    // stopping and the queue is fully drained: the dispatcher should exit.
+    bool take_batch(std::deque<std::shared_ptr<Packet>>& batch,
+                    std::optional<Clock::time_point> deadline);
+    // Calls try_refresh() if `next_refresh` has passed, then advances it by `period`, skipping
+    // missed ticks.
+    void refresh_if_due(Clock::time_point& next_refresh, Clock::duration period);
     void try_refresh();
     void send_one(std::shared_ptr<Packet> packet);
     void log_summary() const;
