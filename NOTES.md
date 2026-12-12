@@ -101,7 +101,8 @@ Step 3 decisions, 2026-12-12. Plan: `plans/step3_dynamic_target_bitrate.md`.
   and it really polls every 25 ms. D5 had planned this.
 - Rejected: A. C++17 has no `std::atomic<shared_ptr>`; the free `atomic_load` on a `shared_ptr`
   takes a lock from libstdc++'s global mutex pool (`_Sp_locker`) on every packet (first written
-  as "spinlock", corrected 2026-12-13); it adds a second thread to start, stop and join (inside the selector because of R1), and is harder to test deterministically. Its one
+  as "spinlock", corrected 2026-12-13); it adds a second thread to start, stop and join (inside
+  the selector because of R1), and is harder to test deterministically. Its one
   advantage, a slow helper not delaying sends, doesn't apply: the provided helper takes
   microseconds. C: no queries without traffic, so not literally "every 25 ms".
 - Costs accepted: an optional hook in `ITunnelSelector` (defaults to no-op), and about 40

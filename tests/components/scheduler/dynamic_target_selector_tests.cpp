@@ -101,7 +101,7 @@ TEST(DynamicTargetSelectorTest, UnchangedTargets_CountersKept_SameChoicesAsStep2
     }
 }
 
-TEST(DynamicTargetSelectorTest, ChangedTargets_CountersRescaled)
+TEST(DynamicTargetSelectorTest, ChangedTargets_AppliedThroughSetTargets)
 {
     auto helper = std::make_shared<MockTargetBitrateHelper>();
     EXPECT_CALL(*helper, GetTargetBitrateKbps())

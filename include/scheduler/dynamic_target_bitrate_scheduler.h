@@ -17,8 +17,8 @@
 class DynamicTargetBitrateScheduler final : public DispatchingScheduler
 {
   public:
-    // Throws std::invalid_argument if a pointer is null, the period is not positive, or the first
-    // targets are empty or all zero.
+    // Throws std::invalid_argument if a pointer is null, the period is not in
+    // (0, DynamicTargetSelector::MAX_REFRESH_PERIOD], or the first targets are empty or all zero.
     DynamicTargetBitrateScheduler(std::shared_ptr<ITunnelManager> tunnel_manager,
                                   std::shared_ptr<ITargetBitrateHelper> helper,
                                   std::chrono::steady_clock::duration refresh_period =
