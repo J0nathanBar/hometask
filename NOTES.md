@@ -100,8 +100,8 @@ Step 3 decisions, 2026-12-12. Plan: `plans/step3_dynamic_target_bitrate.md`.
 - Chosen: B. All scheduling state stays on one thread: no atomics, no second thread lifecycle,
   and it really polls every 25 ms. D5 had planned this.
 - Rejected: A. C++17 has no `std::atomic<shared_ptr>`; the free `atomic_load` on a `shared_ptr`
-  takes a hidden spinlock in libstdc++ on every packet; it adds a second thread to start, stop
-  and join (inside the selector because of R1), and is harder to test deterministically. Its one
+  takes a lock from libstdc++'s global mutex pool (`_Sp_locker`) on every packet (first written
+  as "spinlock", corrected 2026-12-13); it adds a second thread to start, stop and join (inside the selector because of R1), and is harder to test deterministically. Its one
   advantage, a slow helper not delaying sends, doesn't apply: the provided helper takes
   microseconds. C: no queries without traffic, so not literally "every 25 ms".
 - Costs accepted: an optional hook in `ITunnelSelector` (defaults to no-op), and about 40
@@ -122,6 +122,15 @@ Step 3 decisions, 2026-12-12. Plan: `plans/step3_dynamic_target_bitrate.md`.
   `s_i' = w_i'·S/W' + (s_i − w_i·S/W)` in `ProportionalSelector::SetTargets`. The cumulative
   error is the current deviation, bounded at about (N-1)·L_max whatever the number of changes.
   Measured worst over 100 s of per-tick changes: about 0.05% (all four scenarios).
+- Full comparison, the four scenarios of `TargetsChangingEveryRefresh_LongRunShareFollowsTargets`
+  (seed 7), worst tunnel's long-run error. Carry is the committed code; reset and rescale were
+  reproduced by the SOLUTION.md audit (2026-12-13) with scratch reimplementations:
+
+  | Rule | drift 37 | drift 5 | random 37 | random 5 |
+  |---|---|---|---|---|
+  | reset | -22.4% | -100% | 0.13% | 0.88% |
+  | rescale | 0.021% | 0.139% | 0.130% | 0.956% |
+  | carry | 0.0067% | 0.0498% | 0.0008% | 0.0275% |
 - Costs accepted: signed int64 arithmetic; a tunnel that is behind is repaid with a short burst
   (bounded by its deviation); a negative result is clamped to 0 (debt forgiven); up to 1 byte of
   rounding per tunnel per change; counters become virtual, not bytes sent. Identical targets
