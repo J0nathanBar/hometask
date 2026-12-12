@@ -1,0 +1,54 @@
+#pragma once
+
+#include "models/packet.h"
+#include "scheduler/abstract/i_tunnel_selector.h"
+#include "scheduler/proportional_selector.h"
+#include "target_bitrate_helper/abstract/i_target_bitrate_helper.h"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+// ProportionalSelector whose targets are re-read from a helper every refresh period (Step 3).
+//
+// The dispatcher calls Refresh() about every RefreshPeriod() (decision D13). Refresh() queries the
+// helper; if the targets are unchanged nothing happens, so the byte counters keep going exactly as
+// in Step 2. If they changed, a new ProportionalSelector replaces the old one, i.e. the counters
+// restart under the new targets (decision D14). The Step 2 bound therefore holds within each
+// stretch of constant targets; the rounding error left at a change (at most (N-1)·L_max) is not
+// carried over.
+//
+// A bad helper result (exception, empty, all zero, or a different tunnel count) makes Refresh()
+// throw and leaves the current targets and counters untouched.
+//
+// Owns the helper, as the subclassing rule in dispatching_scheduler.h requires. Called only from
+// the dispatcher thread (see ITunnelSelector), so the state is plain members.
+class DynamicTargetSelector final : public ITunnelSelector
+{
+  public:
+    static constexpr std::chrono::milliseconds DEFAULT_REFRESH_PERIOD{25};
+
+    // Queries the helper once. Throws std::invalid_argument if the helper is null, the period is
+    // not positive, or the first targets are empty or all zero.
+    explicit DynamicTargetSelector(
+        std::shared_ptr<ITargetBitrateHelper> helper,
+        std::chrono::steady_clock::duration refresh_period = DEFAULT_REFRESH_PERIOD);
+
+    std::uint64_t SelectTunnel(const Packet& packet) override;
+    std::size_t TunnelCount() const override;
+    std::chrono::steady_clock::duration RefreshPeriod() const override;
+    void Refresh() override;
+
+    // The targets currently in use.
+    const std::vector<std::uint64_t>& Targets() const;
+
+  private:
+    // Declaration order matters: the constructor's initializer list uses m_helper and
+    // m_refresh_period to query m_targets_kbps, which then builds m_selector.
+    std::shared_ptr<ITargetBitrateHelper> m_helper;
+    std::chrono::steady_clock::duration m_refresh_period;
+    std::vector<std::uint64_t> m_targets_kbps;
+    ProportionalSelector m_selector;
+};
