@@ -3,6 +3,7 @@
 #include "common/logger.h"
 #include "scheduler/proportional_selector.h"
 
+#include <cstddef>
 #include <stdexcept>
 #include <utility>
 

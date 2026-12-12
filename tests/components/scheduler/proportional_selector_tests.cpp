@@ -5,8 +5,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <gtest/gtest.h>
+#include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace
@@ -104,7 +107,34 @@ TEST(ProportionalSelectorTest, MixedSizes_BoundHoldsAfterEveryPacket)
     }
 }
 
-TEST(ProportionalSelectorTest, ConstTargetBitrateHelper_BoundHolds)
+TEST(ProportionalSelectorTest, AdversarialSizes_BoundHoldsAfterEveryPacket)
+{
+    // Orders that the proof must survive but a smooth permutation never produces.
+    std::mt19937 rng(7); // fixed seed: deterministic
+    std::bernoulli_distribution coin(0.5);
+    const std::vector<std::pair<std::string, std::function<std::size_t(std::uint64_t)>>> patterns{
+        {"alternating min/max", [](std::uint64_t i) { return i % 2 == 0 ? MIN_SIZE : MAX_SIZE; }},
+        {"bursts of 50", [](std::uint64_t i) { return (i / 50) % 2 == 0 ? MIN_SIZE : MAX_SIZE; }},
+        {"one max per 14 min", [](std::uint64_t i) { return i % 15 == 14 ? MAX_SIZE : MIN_SIZE; }},
+        {"seeded bimodal", [&](std::uint64_t) { return coin(rng) ? MIN_SIZE : MAX_SIZE; }},
+        {"all max", [](std::uint64_t) { return MAX_SIZE; }},
+    };
+    const std::vector<std::uint64_t> targets{2000, 4000, 8000, 16000};
+    for (const auto& [name, size_of] : patterns)
+    {
+        ProportionalSelector selector(targets);
+        std::vector<std::uint64_t> bytes(targets.size(), 0);
+        for (std::uint64_t i = 0; i < 50000; ++i)
+        {
+            const Packet packet(i, size_of(i));
+            bytes[selector.SelectTunnel(packet)] += packet.m_size_bytes;
+            ASSERT_EQ(CheckProportionalBound(bytes, targets, MAX_SIZE), "")
+                << name << ", after packet " << i;
+        }
+    }
+}
+
+TEST(ProportionalSelectorTest, ConstTargetBitrateHelper_BoundHoldsAfterEveryPacket)
 {
     const std::vector<std::uint64_t> targets = ConstTargetBitrate().GetTargetBitrateKbps();
     ASSERT_EQ(targets, (std::vector<std::uint64_t>{2000, 4000, 8000, 16000}));
@@ -114,6 +144,6 @@ TEST(ProportionalSelectorTest, ConstTargetBitrateHelper_BoundHolds)
     {
         const Packet packet(i, mixed_size(i));
         bytes[selector.SelectTunnel(packet)] += packet.m_size_bytes;
+        ASSERT_EQ(CheckProportionalBound(bytes, targets, MAX_SIZE), "") << "after packet " << i;
     }
-    EXPECT_EQ(CheckProportionalBound(bytes, targets, MAX_SIZE), "");
 }
