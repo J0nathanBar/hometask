@@ -81,6 +81,19 @@ TEST(ProportionalSelectorTest, ZeroTargetTunnel_NeverChosen)
     EXPECT_EQ(CheckProportionalBound(bytes, {3000, 0, 1000}, MAX_SIZE), "");
 }
 
+TEST(ProportionalSelectorTest, LeadingZeroTargets_FirstNonZeroIsStartingCandidate)
+{
+    ProportionalSelector selector({0, 0, 1000, 3000});
+    // Weights 1:3 on tunnels 2 and 3; scores (bytes + 1) / w in units of one packet:
+    //   (1, 1/3) -> 3, (1, 2/3) -> 3, (1, 1) tie -> 2, (2, 1) -> 3, (2, 4/3) -> 3, (2, 5/3) -> 3,
+    //   (2, 2) tie -> 2, (3, 2) -> 3. After 8 packets: 2 and 6.
+    const Packet packet(0, 100);
+    for (std::uint64_t expected : {3U, 3U, 2U, 3U, 3U, 3U, 2U, 3U})
+    {
+        EXPECT_EQ(selector.SelectTunnel(packet), expected);
+    }
+}
+
 TEST(ProportionalSelectorTest, MixedSizes_BoundHoldsAfterEveryPacket)
 {
     const std::vector<std::uint64_t> targets{2000, 4000, 8000, 16000};
