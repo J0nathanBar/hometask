@@ -17,7 +17,12 @@
 // of all bytes by at most (N - 1) * max_packet_size * target_i / sum(targets).
 //
 // Comparisons use exact integer cross-multiplication, so only the ratios of the targets matter
-// (kbps and bytes are never converted). Overflow needs about 1e15 bytes on one tunnel.
+// (kbps and bytes are never converted). The products overflow after about 2^64 / max_target
+// bytes on one tunnel: about 1.15e15 bytes at 16000 kbps. Assumes targets up to about 1e6 kbps;
+// larger values are accepted but shorten that horizon (not guarded, by decision).
+//
+// Bytes are charged when the tunnel is chosen, before SendPacket runs; if a send fails, the
+// selector still counts those bytes.
 //
 // Called only from the dispatcher thread (see ITunnelSelector), so the state is plain members.
 class ProportionalSelector final : public ITunnelSelector

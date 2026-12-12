@@ -78,6 +78,13 @@ Step 2 decisions, 2026-12-12. Plan: `plans/step2_const_target_bitrate.md`.
   - The helper is queried once, in the constructor. The targets live in the selector (R1).
   - Byte counters are cumulative. Step 3 needs a reset or decay when the targets change.
 
+### D12: overflow and send-failure accounting, document only (2026-12-12)
+- Overflow of `(bytes+size)*target`: document the assumption (targets up to about 1e6 kbps) and
+  add no guard. Rejected: throwing on large targets.
+- The selector charges bytes before `SendPacket`, so a failed send leaves them counted. Keep
+  `ITunnelSelector` unchanged and document it. Rejected: an `OnSendFailed` callback.
+- Both came from the Step 2 review; the provided code can trigger neither.
+
 ### D11: main wiring
 - Chosen: main hard-codes `ConstTargetBitrateScheduler` with `ConstTargetBitrate`, as D9 did
   for RR. Rejected: a CLI argument (more code in main), and a config key (configs are
@@ -249,6 +256,8 @@ logged at ERROR and counted in `DispatchStats`:
 - **`SendPacket` throws** (`m_send_failures`). D6b.
 - **`Enqueue` after `Stop()`** (`m_rejected`). A precondition violation, D6a. It can't happen in
   main, because the generators stop first.
+- Not a non-delivery, but related: when `SendPacket` throws, `ProportionalSelector` has already
+  counted the bytes for that tunnel (D12), so its split drifts slightly from `DispatchStats`.
 - **`Stop()` without `Start()`** (`m_undelivered`). Sending on the caller's thread would break
   the single-thread rule.
 
