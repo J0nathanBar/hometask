@@ -100,9 +100,88 @@ After 15 packets the counts are exactly 1/2/4/8, and the same at every multiple 
 The input is below the 30 Mbps target sum, so each tunnel gets its share but only about 27–68%
 of its kbps target. Meeting absolute targets would mean holding packets, which the spec forbids.
 
-### Step 3: dynamic targets
+### Step 3: dynamic targets (`DynamicTargetSelector`)
 
-TBD.
+Code:
+- `include/scheduler/dynamic_target_selector.h` and `src/scheduler/dynamic_target_selector.cpp`;
+- `ProportionalSelector::SetTargets`;
+- the refresh hook in `ITunnelSelector` and `DispatchingScheduler::dispatch_loop`.
+
+`DynamicTargetBitrateScheduler` is a `DispatchingScheduler` with a `DynamicTargetSelector`, which
+wraps the Step 2 `ProportionalSelector` and owns the helper.
+
+**Who polls.** The dispatcher thread itself. `ITunnelSelector` has an optional `RefreshPeriod()`
+(25 ms here) and `Refresh()`. When the period is non-zero, `dispatch_loop` sleeps in
+`cv.wait_until(next_refresh, pred)` instead of an untimed `wait`. At the first batch boundary
+after the deadline it calls `Refresh()`, before sending the batch it just swapped out. That also
+happens when the queue is idle.
+- So the helper, the selector and the counters stay on one thread. There are no atomics and no
+  extra thread to start, stop and join.
+- The alternative we rejected was a poller thread publishing a fresh selector through
+  `std::atomic_load/atomic_store` on a `shared_ptr`. C++17 has no `std::atomic<shared_ptr>`,
+  and libstdc++ implements those free functions with a hidden spinlock pool, taken on every
+  packet. The poller's one advantage, a slow helper not delaying sends, doesn't apply: the
+  helper takes microseconds.
+- Cost: about 40 wake-ups/s when idle, measured at 0.2% of one core.
+- A throwing `Refresh()` is logged and counted (`DispatchStats::m_refresh_failures`), and the old
+  targets stay. That covers a helper exception and an empty, all-zero or wrong-size vector.
+
+**What happens to the counters when targets change.** Identical targets skip the update, so
+constant targets behave exactly like Step 2. Changed targets go through
+`ProportionalSelector::SetTargets`, which carries each tunnel's deviation from its ideal share, in
+bytes:
+
+```
+s_i' = w_i'·S/W'  +  (s_i − w_i·S/W)        (S = Σ s, W = Σ w)
+```
+
+The cumulative error at any moment is just the current deviation, bounded by about
+(N−1)·`L_max` however many changes there have been. We tried two simpler rules first. Both were
+measured with the real selector, over 100 s of 25 ms windows with the targets changing every
+window:
+
+| Rule on change | Drift ±20 kbps, 37 pkt/window | Drift, 5 pkt/window | Random redraw, 5 pkt/window |
+|---|---|---|---|
+| Reset counters to 0 | tunnel 0 −22% | tunnel 0 −100% | (random rotation) |
+| Rescale `s_i·w_i'/w_i` | ≤ 0.02% | ≤ 0.14% | 0.96% |
+| Carry byte deviation (chosen) | ≤ 0.007% | ≤ 0.05% | ≤ 0.03% |
+
+- **Reset** is biased: with all counters at zero, the look-ahead hands the first packets of every
+  window to the largest tunnel. With windows of about 37 packets, the small tunnels never catch
+  up.
+- **Rescale** keeps each tunnel's *normalized* lead. Each change multiplies its byte deviation by
+  `w'/w`, so the error does a random walk.
+- **Carrying the byte deviation** cancels out exactly across changes.
+
+`TargetsChangingEveryRefresh_LongRunShareFollowsTargets` asserts < 0.2% for all four scenarios
+(drift and random redraws, 5 and 37 packets per window). The reset rule fails it.
+
+Costs of the chosen rule:
+- After a change, a tunnel that is behind gets a short burst until it catches up, bounded by its
+  deviation.
+- If a tunnel's debt is larger than its new share, its virtual counter is clamped to 0 and the
+  rest of the debt is forgiven.
+- Integer division loses at most 1 byte per tunnel per change.
+- The counters become virtual rather than bytes sent.
+
+**Result (measured, one 20 s run).** Every packet was sent (77932 of 77932), with no refresh
+failures. The byte error per tunnel was −248 / +68 / +147 / +33 B, against bounds of
+742 / 1386 / 1622 / 450 B.
+
+**Caveat: bug B1 in the provided helper.** `RandomTargetBitrate` re-seeds `mt19937(42)` on every
+call, so it returns the same vector every time. In the binary, each refresh finds the targets
+unchanged, and Step 3 behaves like Step 2 with the targets 4371 / 8169 / 9557 / 2651 kbps. We
+left the provided code as it is. Adaptation is shown by the unit tests, which use scripted
+helpers whose targets change.
+
+**Not tested:**
+- the 25 ms cadence under load;
+- the skipping of missed ticks;
+- the first refresh one period after `Start()`.
+
+Testing these deterministically needs an injectable clock. What is tested: the refresh runs on
+the dispatcher thread, it runs without traffic, a one-hour period never refreshes, and failures
+are counted.
 
 ## 3. Concurrency and lifecycle
 

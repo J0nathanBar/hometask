@@ -305,6 +305,53 @@ Commits on `step2-const-target-bitrate`, oldest first:
 - **Overflow** of the cross-product needs about 2^64 / max_target bytes on one tunnel: about
   1.15e15 bytes at 16000 kbps, much sooner if a helper returned huge values. No guard.
 
+## Step 3 results (2026-12-12)
+
+Commits on `step3-dynamic-target-bitrate`, oldest first:
+- `14ec067` plan and decisions;
+- `a297985` refresh hook in `ITunnelSelector` / dispatcher;
+- `c88d1eb` `DynamicTargetSelector`;
+- `ba64940` `DynamicTargetBitrateScheduler`;
+- `c1127cd` main wiring;
+- `2656922` D14 revised (byte-deviation carry), after the reviews;
+- `dc5c963` review follow-ups (guard tests, period cap, comments).
+
+- Unit tests (measured): 90 in total, all passing. Scheduler suites: 19 `DispatchingScheduler`,
+  14 `ProportionalSelector`, 8 `DynamicTargetSelector`, 5 `DynamicTargetBitrateScheduler`.
+  20 shuffled repeats of the Step 3 suites pass. Mutations that the tests catch:
+  - reset on change (fails the long-run drift test, 22–100% short on tunnel 0);
+  - reset on every refresh (fails `UnchangedTargets_CountersKept_SameChoicesAsStep2`);
+  - refresh on every batch (fails `LongRefreshPeriod_NotRefreshedPerBatch`).
+- Long-run share with targets changing every refresh (measured, 100 s of 25 ms windows, real
+  selector): worst tunnel error about 0.05% for drift and random redraws, at 5 and 37 packets per
+  window. The test asserts < 0.2%.
+- TSan (measured): scheduler suites ×20 shuffled, plus a full binary run (54277 sent). 0 reports.
+- `./build/src/interview-scheduler`, default build, debug logging, 20 s (measured, one run):
+  - enqueued=77932, sent=77932, send_failures=0, rejected=0, undelivered=0,
+    refresh_failures=0.
+  - Targets are fixed at 4371 / 8169 / 9557 / 2651 kbps because of B1.
+  - Bytes per tunnel 7804952 / 14587274 / 17065874 / 4733866. The errors against the ideal
+    share, -248 / +68 / +147 / +33 B, are inside the bound 742 / 1386 / 1622 / 450 B.
+  - CPU: 0.80 s user + 1.24 s sys over 25.0 s wall for the whole process. The wall time includes
+    the generators' slow shutdown (B7).
+- Idle (QA measured): about 40 wake-ups/s, 0.2% of one core with no producers.
+
+## Step 3 caveats (for SOLUTION.md)
+
+- **B1 hides adaptation in the binary.** `RandomTargetBitrate` returns the same vector every
+  call, so `Refresh()` always takes the "unchanged" path. Adaptation is shown only by the unit
+  tests with scripted helpers.
+- **Refresh runs at batch boundaries.** If a batch is long (backlog or slow sends), the refresh
+  waits until the batch is sent, and the whole batch uses the older targets. Missed ticks are
+  skipped.
+- **Timing claims without a test:** the 25 ms cadence under load, the skipping of missed ticks,
+  and the first refresh one period after `Start()`. Testing these needs an injectable clock;
+  the only evidence is the idle measurement.
+- **Repayment bursts.** After a change, a tunnel that was behind gets the next few packets until
+  it catches up (at most about (N-1)·L_max bytes).
+- **Targets are not range-checked** (1000–10000 per the spec). Partially zero vectors are
+  accepted; all-zero, empty or wrong-size ones are refresh failures.
+
 ## Non-delivery cases (for SOLUTION.md)
 
 The spec says never drop. These are the only paths where a packet is not sent, and each one is
