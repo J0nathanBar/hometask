@@ -21,7 +21,8 @@ set(CORE_SRC_FILES
 
 # Stricter warnings for our scheduler sources only (provided sources are untouched).
 include(${CMAKE_SOURCE_DIR}/cmake/strict_warnings.cmake)
-file(GLOB STRICT_SRC_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/scheduler/*.cpp)
+file(GLOB STRICT_SRC_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/scheduler/*.cpp
+     ${CMAKE_SOURCE_DIR}/tools/*.cpp)
 apply_strict_warnings(${STRICT_SRC_FILES})
 
 # Create unified core library (all source files)
@@ -38,3 +39,9 @@ add_executable(interview-scheduler ${CMAKE_SOURCE_DIR}/src/main.cpp)
 target_compile_definitions(interview-scheduler PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE)
 
 target_link_libraries(interview-scheduler PRIVATE core-lib) 
+
+# Latency benchmark (not part of ctest: timing-dependent). Run from the repo root:
+#   ./build/src/latency-bench [seconds]
+add_executable(latency-bench ${CMAKE_SOURCE_DIR}/tools/latency_bench.cpp)
+target_compile_definitions(latency-bench PUBLIC SPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_TRACE)
+target_link_libraries(latency-bench PRIVATE core-lib)
