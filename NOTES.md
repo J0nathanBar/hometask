@@ -224,6 +224,10 @@ Step 1 decision list with options: `plans/step1_round_robin.md`.
 - **B8** `docs/build_and_run_linux.md` gives the binary as `./build/interview-scheduler`; it is
   built at `./build/src/interview-scheduler`. docs/ is protected, so not fixed. CLAUDE.md is
   fixed.
+- **B9 (flaky test)** `RandomPacketGenerationLogicTests.ConsistentRNGSeeding` asserts that one
+  packet size drawn from each of two independently seeded generators differs. Integer sizes from
+  a narrow distribution collide sometimes: 6 failures in 2000 repeats (about 0.3%, measured
+  2026-12-13). It blocked one pre-commit run; a retry passed. Provided test, not changed.
 
 ## Validation checklist (per scheduler)
 
@@ -361,6 +365,37 @@ After the B1 fix (`42f8c89`, 2026-12-13), measured, one run each:
     uniformly every 25 ms average out over a run.
   - CPU: 0.38 s user + 0.89 s sys over 24.7 s wall.
 - TSan binary run: 87018 sent, 0 reports.
+
+## Latency (2026-12-13)
+
+Tool: `tools/latency_bench.cpp` → `./build/src/latency-bench [seconds]`, run from the repo root
+(commit `0f379db`).
+- It runs main's pipeline: real generators, `RandomTargetBitrate`, the Step 3 scheduler and
+  `TunnelManager`.
+- An `IScheduler` decorator stamps each packet just before `Enqueue`, so the measurement includes
+  the producer's wait on the queue lock. A tunnel manager wrapper stamps it on entry to
+  `SendPacket`.
+- Bias: the recorder's mutex adds a hash-map insert or erase (roughly 100 ns) to each Enqueue and
+  each send.
+
+Measured, 20 s requested, debug logging, one run each. The rate is an average over first enqueue
+to last send (about 28 s, which includes the generators' slow shutdown, B7):
+
+| Build | Packets | Avg rate | mean | p50 | p90 | p99 | p99.9 | max (µs) |
+|---|---|---|---|---|---|---|---|---|
+| default (no `-O`) | 55673 | 1988 pkt/s | 30.1 | 33.8 | 41.0 | 68.3 | 140.7 | 309.6 |
+| Release (`-O3`) | 61517 | 2117 pkt/s | 27.3 | 30.8 | 37.9 | 59.9 | 122.6 | 393.7 |
+
+- An earlier default-build run: 89349 packets, p50 23.4, p99 69.8, max 271.8 µs. The rate in
+  that output was overstated (divided by the requested 20 s); fixed before the commit.
+- All runs: unmatched=0, enqueued == sent, refresh_failures=0. TSan run of the bench (10 s,
+  44198 packets): 0 reports.
+- Reading: the build type barely matters, so latency is dominated by waking the dispatcher (a
+  futex wake plus a context switch on WSL2), not by the selector or the queue. The tail (p99.9,
+  max) is consistent with scheduling jitter and with a packet waiting behind a batch or a refresh.
+  We didn't break it down further. Everything stays well under 1 ms.
+- Not measured: latency at exactly 1500 pkt/s (the input rate isn't controllable, B2), and on
+  native Linux instead of WSL2.
 
 ## Step 3 caveats (for SOLUTION.md)
 
