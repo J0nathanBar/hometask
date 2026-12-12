@@ -28,8 +28,10 @@ int main()
     LOG_INFO("Starting packet generation simulation");
 
     auto tunnel_manager = std::make_shared<TunnelManager>();
-    auto scheduler = std::make_shared<DynamicTargetBitrateScheduler>(
-        tunnel_manager, std::make_shared<RandomTargetBitrate>());
+    auto target_helper = std::make_shared<RandomTargetBitrate>();
+    LOG_INFO("RandomTargetBitrate seed {} (pass it to the constructor to replay this run)",
+             target_helper->Seed());
+    auto scheduler = std::make_shared<DynamicTargetBitrateScheduler>(tunnel_manager, target_helper);
     scheduler->Start();
 
     auto packet_manager = std::make_shared<PacketGeneratorManager>(config, scheduler);
