@@ -22,7 +22,7 @@ Dependencies: `build-essential cmake libspdlog-dev libyaml-cpp-dev libgtest-dev 
 cmake -S . -B build && cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ./build/tests/unit-tests --gtest_filter='PacketGeneratorTest.*'   # single test / suite
-./build/interview-scheduler                   # run from repo root: loads configs/default.yaml via relative path
+./build/src/interview-scheduler               # run from repo root: loads configs/default.yaml via relative path
 ./scripts/lint_linux.sh                       # clang-format --Werror + clang-tidy on *staged* files only
 ```
 

@@ -114,6 +114,13 @@ Step 1 decision list with options: `plans/step1_round_robin.md`.
   32–1400 B vs spec 100–1200 B.
 - **B6** Unknown generator `type` leaves `logic == nullptr` → null deref in `generate_loop`.
   `PacketGenerator::Stop` clears `m_thread_running` before join.
+- **B7** Generator shutdown can take up to 10 s. `GetNextPacketDelay` clamps the rate to at
+  least 0.1 pkt/s, so a low draw sleeps up to 1000/0.1 ms, and `Stop()` waits for that sleep.
+  With rate N(1200, 300), a draw near 0 is about a 4σ event, so a few happen per ~40k packets.
+  QA measured a 4.5 s `packet_manager->Stop()`.
+- **B8** `docs/build_and_run_linux.md` gives the binary as `./build/interview-scheduler`; it is
+  built at `./build/src/interview-scheduler`. docs/ is protected, so not fixed. CLAUDE.md is
+  fixed.
 
 ## Validation checklist (per scheduler)
 
@@ -129,14 +136,32 @@ Step 1 decision list with options: `plans/step1_round_robin.md`.
 
 ## Step 1 results (2026-12-11)
 
-Commits on `step1-round-robin`: dispatcher `f2b781b`, RR `8628c99`, main wiring `a0d419e`.
+Commits on `step1-round-robin`, oldest first:
+- `9073f84` decisions;
+- `183e0ef` / `0d157a1` strict warnings;
+- `f2b781b` dispatcher;
+- `8628c99` RR;
+- `a0d419e` main wiring;
+- `0ca8a6c` results;
+- `ab199fc` agent and config files (user);
+- `3fc197f` constant renames (user);
+- `5a66509` QA follow-up tests;
+- `53ff163` `final` and the subclassing rule.
 
-- Unit tests (measured): 11 `DispatchingSchedulerTest` + 7 `RoundRobin*` tests, 50 in total,
-  all passing. They cover FIFO order, exact RR sequence, exactly-once delivery by pointer under 8
-  concurrent producers, SendPacket on one non-producer thread, lifecycle edge cases, and send
-  failures.
-- TSan (measured): scheduler tests ×20 repeats, plus a full 20 s `interview-scheduler` run.
-  0 reports.
+- Unit tests (measured): 15 `DispatchingSchedulerTest` + 7 `RoundRobin*` tests, 54 in total,
+  all passing, including 50 shuffled repeats of the scheduler tests. They cover:
+  - FIFO order and the exact RR sequence;
+  - exactly-once delivery, checked by pointer, under 8 concurrent producers;
+  - SendPacket always on one thread that is not a producer;
+  - lifecycle edge cases and send failures.
+
+  Added after the QA audit, using the gated `RecordingTunnelManager`:
+  - Stop with packets guaranteed to be queued;
+  - producers not blocked by a slow send;
+  - Stop racing producers;
+  - delivery while running.
+- TSan (measured): scheduler tests ×20 shuffled repeats, plus a full 20 s `interview-scheduler`
+  run. 0 reports.
 - `./build/src/interview-scheduler` with `configs/default.yaml`, 20 s (measured, one run):
   - enqueued=53698, sent=53698, send_failures=0, rejected=0, undelivered=0.
   - Per tunnel: 13425 / 13425 / 13424 / 13424 packets, about 7.55 MB each.
@@ -145,13 +170,35 @@ Commits on `step1-round-robin`: dispatcher `f2b781b`, RR `8628c99`, main wiring 
   - CPU for the whole process: 0.45 s user + 1.09 s sys over 20 s wall, about 7% of one core.
     That includes the generators and debug logging; the scheduler alone was not isolated.
 
-## Pending / new issues
+## Non-delivery cases (for SOLUTION.md)
 
-- `tests/CMakeLists.txt` is still deny-listed, so the strict-warnings hook for
-  `tests/components/scheduler/*.cpp` is not wired yet. Those files were checked once by hand
-  with the strict flags and came out clean.
+The spec says never drop. These are the only paths where a packet is not sent, and each one is
+logged at ERROR and counted in `DispatchStats`:
+- **Selector returns an invalid tunnel id** (`m_send_failures`). This is a selector bug and
+  can't happen with RR. The user chose drop + log over a fallback tunnel (2026-12-12).
+- **`SendPacket` throws** (`m_send_failures`). D6b.
+- **`Enqueue` after `Stop()`** (`m_rejected`). A precondition violation, D6a. It can't happen in
+  main, because the generators stop first.
+- **`Stop()` without `Start()`** (`m_undelivered`). Sending on the caller's thread would break
+  the single-thread rule.
+
+## Known risks and limits (Step 1)
+
+- **R1 destructor order.** `~DispatchingScheduler` joins the dispatcher after the subclass's
+  members are destroyed. The rule, decided 2026-12-12: per-policy state lives in the
+  `ITunnelSelector`, and concrete schedulers are `final` and only forward constructor
+  arguments. This is documented in `dispatching_scheduler.h`.
+- **R2 unenforced preconditions.** Calling `Stop()` from two threads at once, or `GetStats()`
+  while running, is a data race. Both are documented in the header; neither happens in main.
+- **Unbounded queue.** Memory grows if the dispatcher falls behind; that's the price of
+  never dropping.
+
+## Other notes
+
+- Strict warning flags apply to the scheduler sources only, not the tests. The user decided
+  this on 2026-12-12; tests keep the root `-Wall -Wextra -Wpedantic`.
 - The provided `.clang-tidy` has `AnalyzeTemporaryDtors`, which clang-tidy 18 rejects. It prints
   an error on every lint but doesn't fail it. Reported, not changed.
-- CLAUDE.md gives the binary as `./build/interview-scheduler`; the real path is
-  `./build/src/interview-scheduler`.
-- `build-tsan/` is not in `.gitignore`.
+- The pre-commit build uses `-j$(nproc)`, which has been killed with exit 137 (most likely out
+  of memory) on this WSL machine. If a commit fails silently, retry it, or build with `-j4`
+  first.
