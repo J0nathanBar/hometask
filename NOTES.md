@@ -61,8 +61,11 @@ Step 2 decisions, 2026-12-12. Plan: `plans/step2_const_target_bitrate.md`.
   `target_i * t - sent_i`. C) smooth weighted round robin over packet counts.
 - Chosen: A. It is the user's "push to the most available tunnel" idea, with load normalized
   by target.
-- Why: it gives a 1:2:4:8 split at any input rate, and every prefix of the stream stays within
-  about one packet of the ideal split.
+- Why: it gives a 1:2:4:8 split at any input rate. Proven bound for every prefix of the stream,
+  with W = sum of targets and L = max packet size: tunnel i's overshoot is at most
+  (N-1)·L·w_i/W (1.6·L for tunnel 3) and its undershoot at most (N-1)·L·(W-w_i)/W. Proof: the
+  chosen tunnel's (s_i+L)/w_i is at most the weighted mean (S+N·L)/W. Worst overshoot measured by
+  the reviewer: about 1.55·L (bimodal 32/1400 sizes).
 - Rejected: B water-fills when input (about 12 Mbps, measured) is below the targets (30 Mbps):
   tunnels 0 and 1 get nothing, and 2 and 3 split 2:10. Above target, B spreads the surplus
   evenly instead of in proportion, and it needs a clock. C counts packets, not bytes, and
@@ -193,6 +196,49 @@ Commits on `step1-round-robin`, oldest first:
     with B2).
   - CPU for the whole process: 0.45 s user + 1.09 s sys over 20 s wall, about 7% of one core.
     That includes the generators and debug logging; the scheduler alone was not isolated.
+
+## Step 2 results (2026-12-12)
+
+Commits on `step2-const-target-bitrate`, oldest first:
+- `bbd5c16` plan and decisions;
+- `84a0e22` `ProportionalSelector`;
+- `7fadc96` `ConstTargetBitrateScheduler` + mock helper;
+- `c746613` main wiring;
+- `36c6eaf` test hardening after review (adversarial sizes, undershoot bound).
+
+- Unit tests (measured): 9 `ProportionalSelectorTest` + 5 `ConstTargetBitrateSchedulerTest`,
+  68 in total, all passing; 50 shuffled repeats of the Step 2 tests pass. The bound (over and
+  under) is checked after every packet, for a smooth size permutation and for 5 adversarial
+  orders. Mutations (target-blind selector, no look-ahead) make the tests fail.
+- TSan (measured): scheduler + selector tests ×20 shuffled, plus a full 20 s binary run
+  (enqueued=sent=53118). 0 reports.
+- `./build/src/interview-scheduler`, default build (empty `CMAKE_BUILD_TYPE`), debug logging,
+  20 s (measured, one run):
+  - enqueued=88145, sent=88145, send_failures=0, rejected=0, undelivered=0 (about 4400 pkt/s;
+    input rate varies a lot between runs and builds because of B2: QA measured 1870 pkt/s
+    with trace logging, Step 1 measured 2685).
+  - Bytes per tunnel: 3391660 / 6783367 / 13567395 / 27135219 = 1 : 2.0000 : 4.0003 : 8.0006.
+    Tunnel 3 was 477 B over ideal (bound 2240 B).
+  - Packets per tunnel: 7444 / 13156 / 23522 / 44023 (see caveat on packet sizes).
+  - CPU for the whole process: 0.77 s user + 1.38 s sys over 21.2 s wall, about 10% of one
+    core, generators and logging included. Enqueue-to-send latency was not measured.
+
+## Step 2 caveats (for SOLUTION.md)
+
+- **Ratios, not absolute bitrates.** Input (about 8–20 Mbps measured) is below the 30 Mbps
+  target sum, so each tunnel gets its share but only about 27–68% of its absolute kbps target.
+  Above 30 Mbps it would overshoot in proportion. Meeting absolute targets would need holding
+  packets, which the spec forbids.
+- **Packet sizes are biased per tunnel.** Packet counts are not 1:2:4:8; average size rises from
+  about 455 B (tunnel 0) to 616 B (tunnel 3). The look-ahead term penalizes a large packet more
+  on a low-target tunnel. Bytes, which is what bitrate measures, stay proportional.
+- **Look-ahead tradeoff.** Plain `s_i/w_i` has a tighter overshoot bound for the largest tunnel
+  (L·(W-w_i)/W); look-ahead is tighter for the small tunnels and keeps a large early packet off
+  them. Chosen: look-ahead (minimizes the largest normalized load after each assignment).
+- **Selector bytes are charged before `SendPacket`.** If a send throws (D6b), the selector counts
+  bytes that `DispatchStats` doesn't. Cannot happen with the provided `TunnelManager`.
+- **Overflow** of the cross-product needs about 2^64 / max_target bytes on one tunnel: about
+  1.15e15 bytes at 16000 kbps, much sooner if a helper returned huge values. No guard.
 
 ## Non-delivery cases (for SOLUTION.md)
 
