@@ -1,7 +1,8 @@
 #include "common/logger.h"
 #include "common/yaml_config.h"
 #include "packets_generator/manager/packet_generator_manager.h"
-#include "scheduler/round_robin_scheduler.h"
+#include "scheduler/const_target_bitrate_scheduler.h"
+#include "target_bitrate_helper/const_target_bitrate.h"
 #include "tunnel_manager/tunnel_manager.h"
 
 #include <chrono>
@@ -27,7 +28,8 @@ int main()
     LOG_INFO("Starting packet generation simulation");
 
     auto tunnel_manager = std::make_shared<TunnelManager>();
-    auto scheduler = std::make_shared<RoundRobinScheduler>(tunnel_manager);
+    auto scheduler = std::make_shared<ConstTargetBitrateScheduler>(
+        tunnel_manager, std::make_shared<ConstTargetBitrate>());
     scheduler->Start();
 
     auto packet_manager = std::make_shared<PacketGeneratorManager>(config, scheduler);
